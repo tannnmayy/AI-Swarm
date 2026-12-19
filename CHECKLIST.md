@@ -94,7 +94,15 @@ Legend: **[x]** done and verified · **[~]** partially done · **[ ]** not start
       test shares one GPU, so no split avoids the ~4.2 GB total — this rung needs
       a second physical GPU, not more code
       ([report](docs/gpu-reports/2026-09-10-phase-g-qwen3-4b.json)).
-- [ ] Batched prefill *(token-by-token today; ~3–4 h)*
+- [x] **Batched prefill** *(2026-12-17)* — a turn's prompt and its closing tokens
+      cross the chain as batched laps (`hidden-b` frames, 64 positions per lap) on
+      DenseEngine's four-column kernels, and the LM head runs once per prompt instead
+      of once per prompt token. Recovery replays each recorded batch as a batch, because
+      batched and single-token kernels differ in the last bits (7.6e-7 relative). Live
+      two-tab Qwen3 0.6B: a 36-token prompt in 0.57 s instead of 1.60 s, a 198-token
+      prompt in 4.0 s instead of 9.9 s, token-identical to the golden
+      ([report](docs/gpu-reports/2026-12-17-phase1-batched-prefill-qwen3-0.6b.json)) ·
+      **34/34** room-chain tests
 - [x] Weight caching in the Cache API — byte-length checked against the manifest,
       quota refusals tolerated. Second join reports "all from cache, no download"
 
@@ -114,6 +122,18 @@ Legend: **[x]** done and verified · **[~]** partially done · **[ ]** not start
       already hold the rest. A follow-up costs ~26 positions, not a replay
 - [x] Honest context limit — a question with no room to be answered is refused up
       front rather than cut off mid-sentence; usage is shown live
+- [x] **Sampling** *(2026-12-18)* — temperature / top-k / top-p / min-p / presence
+      penalty (`room/sampling.js`), each Qwen3 model decoded with its model card's
+      settings; temperature 0 is the old greedy argmax exactly. A draw is a hash of
+      (conversation seed, position), so a recovery replay samples the same answer —
+      asserted on 1 and 3 devices and after a device leaves mid-answer. `#seed=N`
+      reproduces a conversation · **30/30** sampler tests
+- [x] **Thinking on or off** *(2026-12-18)* — off opens the answer with an empty think
+      block, as Qwen3's template does; the asker's choice travels with the question.
+      Live: a one-sentence answer in 21 tokens instead of a 182-token think-then-answer
+- [x] **Stop** *(2026-12-18)* — from any screen; the host stops at the next token and
+      still closes the turn, so the conversation carries on
+      ([report](docs/gpu-reports/2026-12-18-phase1-sampling-stop-qwen3-0.6b.json))
 - [ ] Actionable errors and a diagnostic report *(~1 h)*
 
 ## 4. Scheduler — the H14–22 checkpoint · **the contribution**

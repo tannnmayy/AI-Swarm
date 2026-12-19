@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="tests" src="https://img.shields.io/badge/tests-295%20passing-3ddc84">
+  <img alt="tests" src="https://img.shields.io/badge/tests-381%20passing-3ddc84">
   <img alt="runtime" src="https://img.shields.io/badge/runs%20on-WebRTC%20%2B%20any%20browser-3b5bff">
   <img alt="install" src="https://img.shields.io/badge/install-none-7c5cff">
   <img alt="licence" src="https://img.shields.io/badge/licence-MIT-16171c">
@@ -54,10 +54,12 @@ Everything ticked is backed by a test in this repository or a recorded run, not 
 |---|---|
 | Device probe — WebGPU, memory, bandwidth, NAT type | working |
 | HTTPS + signalling dev server | working |
-| Wire format — adaptive f32/f16, SCTP-sized slicing | working · **30/30 tests** |
+| Wire format — adaptive f32/f16, SCTP-sized slicing | working · **35/35 tests** |
 | WebRTC mesh, direct peer links | working · bit-exact tensor bounce |
 | Sliceable inference engine | working · SmolLM2 135M |
-| Split output identical to a single device | working · **11/11 tests** |
+| Split output identical to a single device | working · **14/14 tests** |
+| Prompts as batched laps, LM head only where logits are read | working · tested on the real room over an in-memory mesh (`room-chain`) · live two-tab Qwen3 0.6B: a 36-token prompt in **0.57 s** instead of **1.60 s**, token-identical ([report](docs/gpu-reports/2026-12-17-phase1-batched-prefill-qwen3-0.6b.json)) |
+| Seeded sampling with each model's recommended settings, thinking on or off, stop from any screen | working · **30/30** sampler tests · **48/48** room-chain tests, including an identical sampled answer after a device leaves mid-answer · live Qwen3 0.6B: a one-sentence answer in 21 tokens with thinking off, reproduced from its seed ([report](docs/gpu-reports/2026-12-18-phase1-sampling-stop-qwen3-0.6b.json)) |
 | End-to-end swarm over WebRTC | working · answer mirrored to every screen |
 | Profiler + placement solver + chain order + host election | working · **29/29 tests** |
 | Fault recovery — a device leaves mid-answer | working · **13/13 tests** · verified live |
@@ -352,6 +354,7 @@ room/
   mesh.js        WebRTC mesh, negotiated ctrl/wire channels, RTT gossip
   room.js        the room: profile, plan, deal, generate, heal
   awake.js       wake lock, so a device in the chain cannot doze
+  sampling.js    seeded sampling: temperature, top-k/top-p/min-p; temperature 0 is greedy
   config.js      deployment wiring: where signalling lives, where weights come from
 
 engine/
@@ -381,7 +384,8 @@ tools/
   scenario.mjs   when is a swarm worth it?
   make-cert.sh   regenerate the TLS cert for this machine's LAN IP
 
-tests/           wire · split · plan · recovery · qr · markdown · gpu-adapter
+tests/           wire · split · plan · recovery · qr · markdown · gpu-adapter · delivery ·
+                 static · room-protocol · room-chain · sampling
 tests/fixtures/  the tiny real GGUF file gpu-adapter-test.html loads
 docs/gpu-reports/  dated JSON from gpu-test.html / gpu-adapter-test.html runs, not hand-typed numbers
 deck/            round 1 pitch deck generator
@@ -390,16 +394,27 @@ deck/            round 1 pitch deck generator
 ## Testing
 
 ```bash
-npm test                       # all four suites
-node tests/wire.test.mjs       # 30 — f16 normals and subnormals, slice boundaries,
-                               #      out-of-order and duplicate slices, precision choice
-node tests/split.test.mjs      # 11 — split output identical to one device, across
-                               #      2, 3 and 5 devices, with the real wire codec in the loop
+npm test                       # every suite
+node tests/wire.test.mjs       # 35 — f16 normals and subnormals, slice boundaries,
+                               #      out-of-order and duplicate slices, precision choice,
+                               #      64-position batched frames
+node tests/split.test.mjs      # 14 — split output identical to one device, across
+                               #      2, 3 and 5 devices, with the real wire codec in the loop,
+                               #      token by token and batched
+node tests/room-chain.test.mjs # 48 — the real Room as host + workers over an in-memory mesh:
+                               #      batched prompts equal one device and the old path, the
+                               #      LM head runs once per prompt, a device leaving mid-batch
+                               #      still gives the identical answer, a fixed seed samples the
+                               #      same answer on 1 or 3 devices and after a recovery, stop
+                               #      works from host and worker
+node tests/sampling.test.mjs   # 30 — temperature 0 is the old argmax exactly; draws are a pure
+                               #      function of (seed, position); top-k/top-p/min-p; 40,000
+                               #      draws match their distribution
 node tests/plan.test.mjs       # 29 — DP against an independent greedy optimum over 400
                                #      random rooms; Held–Karp against brute force over 120;
                                #      "optimal is never beaten" over 1,483 generated rooms
 node tests/recovery.test.mjs   # 13 — the answer is byte-identical after a device leaves
-node tests/gpu-adapter.test.mjs # 34 — GGUF-meta mapping, descriptor/range validation,
+node tests/gpu-adapter.test.mjs # 54 — GGUF-meta mapping, descriptor/range validation,
                                 #      factory dispatch; the logic Node can run without a GPU
 ```
 

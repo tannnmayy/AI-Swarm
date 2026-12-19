@@ -25,7 +25,7 @@
 
 import { Mesh } from "./mesh.js";
 import { packWire, unpackWire, looksBad, chooseEncoding } from "./wire.js";
-import { argmax } from "../engine/cpu.mjs";
+import { sampleToken, newSeed, describeSampling } from "./sampling.js";
 import { createEngine } from "../engine/factory.mjs";
 import { probeHeader, modelSpecFromGGUF } from "../engine/gpu-adapter.mjs";
 import { Tokenizer } from "../tools/tokenizer.mjs";
@@ -45,6 +45,12 @@ const SYSTEM = "You are a helpful AI assistant running across several devices at
 // that has to stop after a dozen tokens is not an answer, and finding that out at
 // the end of a prefill wastes a lap across every device in the room.
 const MIN_ANSWER_TOKENS = 64;
+
+// A prompt travels the chain in chunks of this many positions, one lap per chunk
+// instead of one lap per token. A multiple of four on purpose: the GPU engine's
+// batched kernels take positions four at a time, so chunking never changes how
+// positions are grouped inside a run (see GpuEngineAdapter.embedRunBatch).
+const PREFILL_CHUNK = 64;
 
 // What this browser can actually do, asked once. The scheduler's own profiler
 // (scheduler/probe.js) measures speed and memory but knows nothing about WebGPU,
@@ -74,9 +80,12 @@ export class Room {
   // on every device in the room -- it sizes the KV cache each one allocates and the
   // spec the planner solves against -- so the host's choice travels in the deal and
   // workers adopt it, exactly like `model` does.
-  constructor({ code, name, model = "smollm2-135m", maxSeq = null } = {}) {
+  // `batchPrefill: false` forces the old one-lap-per-token prompt path. Kept as a
+  // switch so the two paths can be measured against each other in a live room.
+  constructor({ code, name, model = "smollm2-135m", maxSeq = null, batchPrefill = true } = {}) {
     this.model = model;
     this.maxSeq = maxSeq;
+    this.batchPrefill = batchPrefill;
     this.mesh = new Mesh({ room: code, name, meta: {} });
     this.engine = null;
     this.tok = null;
@@ -96,9 +105,28 @@ export class Room {
     this.rttMatrix = new Map();   // id -> { id: ms }, gossiped so the host sees it all
     this.lastPlan = null;
     this.history = [];            // every token fed so far; what recovery replays
+    // [start, end) ranges of `history` that were fed as one batched lap. Replay has
+    // to repeat them as batches: the GPU engine's batched and single-token kernels
+    // round differently, and a replay that regrouped positions would rebuild a KV
+    // cache that differs in its last bits from the one the answer was computed on.
+    this.batches = [];
     this.turns = [];              // the conversation, as chat turns
     this.recovering = false;
     this.strategy = "optimal";
+    // How the host picks each next token (room/sampling.js): "recommended" is the
+    // model card's setting for the turn's mode, "greedy" the old deterministic
+    // argmax, "custom" whatever setSampling() was handed. Only the host's choice
+    // matters, because the host is the device that samples.
+    this.samplingMode = "recommended";
+    this.samplingCustom = null;
+    // The seed this conversation's draws are keyed by. setSeed() fixes it for a
+    // reproducible run; otherwise every conversation gets a fresh one.
+    this._fixedSeed = null;
+    this.seed = newSeed();
+    // Whether this device's own questions are answered after a <think> block, on
+    // models that have one. It travels with a question asked from another device.
+    this.think = true;
+    this._stopRequested = false;
     // Ids the mesh has told us left the chain, checked by _step() before it sends a
     // frame to `this.next` -- see the comment where it is read for why this exists.
     this._deadPeers = new Set();
@@ -250,11 +278,47 @@ export class Room {
       // this device is worth to the room. `false` means "do not deal me layers".
       canRun: !this.cannotRun,
       cannotRunWhy: this.cannotRun || undefined,
+      // This build understands batched activation frames ("hidden-b"). The host
+      // only batches a prompt when every device in its chain says so, so an older
+      // build in the same room gets one lap per token instead of a frame it drops.
+      batch: true,
       stable: this.myProfile.stable,
       pressure: this.myProfile.pressure,
       battery: this.myProfile.battery,
       rtts,
     });
+  }
+
+  // ---------------------------------------------------------------- answering
+  setSampling(mode, custom = null) {
+    if (!["recommended", "greedy", "custom"].includes(mode)) throw new Error("unknown sampling mode: " + mode);
+    this.samplingMode = mode;
+    this.samplingCustom = mode === "custom" ? { ...custom } : null;
+  }
+
+  // A fixed seed makes a conversation reproducible: same model, same prompts, same
+  // settings, same tokens. null goes back to a fresh seed per conversation.
+  setSeed(seed) {
+    this._fixedSeed = seed == null ? null : Number(seed) >>> 0;
+    this.seed = this._fixedSeed ?? newSeed();
+  }
+
+  // The decoding settings a turn will use, resolved. A model without published
+  // settings (or a descriptor not loaded yet) falls back to greedy.
+  samplingFor(think = this.think) {
+    if (this.samplingMode === "greedy") return { temperature: 0 };
+    if (this.samplingMode === "custom" && this.samplingCustom) return { ...this.samplingCustom };
+    const d = this.descriptor, s = d?.sampling;
+    const pick = !s ? null : d.thinking ? (think === false ? s.nonThinking : s.thinking) : s.default;
+    return { ...(pick || { temperature: 0 }) };
+  }
+
+  // Stop the answer being written. Anyone in the room can, the same way anyone can
+  // ask: the host stops at the next token and closes the turn properly, so the
+  // conversation carries on from what was said so far.
+  stop() {
+    if (this.isHost) { if (this.busy) this._stopRequested = true; return; }
+    if (this.hostId) this.mesh.send(this.hostId, { t: "stop" });
   }
 
   setPledge(bytes) {
@@ -508,7 +572,11 @@ export class Room {
         break;
 
       case "ask":
-        if (this.isHost) this.generate(m.text, from);
+        if (this.isHost) this.generate(m.text, from, { think: m.think !== false });
+        break;
+
+      case "stop":
+        if (this.isHost && this.busy) this._stopRequested = true;
         break;
 
       case "gen-start":
@@ -568,6 +636,35 @@ export class Room {
     if (f.t === "hidden-ret") {
       const resolve = this.waiting.get(f.pos);
       if (resolve) { this.waiting.delete(f.pos); resolve(unpackWire(f.data, f.enc)); }
+      return;
+    }
+
+    if (f.t === "hidden-b") {
+      // A run of consecutive positions: my layers over all of them in one go, then
+      // the whole run goes on. The last stage sends back only the final position,
+      // because that is the only one whose logits the host computes.
+      const D = this.spec.hidden;
+      const xs = unpackWire(f.data, f.enc);
+      const n = xs.length / D;
+      if (!Number.isInteger(n) || n !== f.n) {
+        this._emit("error", `malformed batch from ${from}: ${xs.length} values for ${f.n} positions of width ${D}`);
+        return;
+      }
+      if (looksBad(xs)) { this._emit("error", "non-finite hidden state from " + from); return; }
+      const t0 = performance.now();
+      const out = await this.engine.runHiddenBatch(xs, f.pos);
+      this._emit("stage", { pos: f.pos, n, ms: performance.now() - t0, layers: this.engine.layerCount });
+      if (this.next) this.mesh.sendFrame(this.next, { t: "hidden-b", pos: f.pos, n, data: packWire(out, this.wireEnc) });
+      else this.mesh.sendFrame(this.hostId, { t: "hidden-ret-b", pos: f.pos, n, data: packWire(out.subarray((n - 1) * D), this.wireEnc) });
+      return;
+    }
+
+    if (f.t === "hidden-ret-b") {
+      // Keyed apart from single laps: a batch is identified by its first position,
+      // and a single lap at that same position must never resolve it (or vice versa).
+      const key = "b" + f.pos;
+      const resolve = this.waiting.get(key);
+      if (resolve) { this.waiting.delete(key); resolve(unpackWire(f.data, f.enc)); }
     }
   }
 
@@ -789,25 +886,48 @@ export class Room {
   //
   // Replay is idempotent: re-running position p with the same token writes the same
   // K and V a device already held, so devices that kept their range are unharmed.
+  //
+  // It is also exact: every range that was fed as one batched lap is replayed as
+  // the same batch, and everything else one position at a time, so each device
+  // repeats the arithmetic it did the first time. And it never runs the LM head --
+  // nobody reads a replayed position's logits; the step that failed is retried
+  // afterwards and computes its own.
   async _replay() {
     const hist = this.history.slice();
-    if (!hist.length) return null;
+    if (!hist.length) return;
+    const marks = this.batches.slice();
     this.history = [];
+    this.batches = [];
     this.pos = 0;
     this._emit("replaying", { total: hist.length });
     const t0 = performance.now();
 
-    let logits = null;
-    for (let i = 0; i < hist.length; i++) {
-      logits = await this._step(hist[i], this.pos);
-      this.history.push(hist[i]);
-      this.pos++;
-      if (i % 4 === 3 || i === hist.length - 1) {
-        this._emit("replay-progress", { done: i + 1, total: hist.length });
+    // If the re-planned chain gained a device that cannot take batched frames, a
+    // batch is replayed one position at a time: slower, and on the GPU a last-bit
+    // rounding difference, but never a frame that nobody answers.
+    const batchable = this._canBatch();
+    let m = 0, reported = 0;
+    while (this.pos < hist.length) {
+      const at = this.pos;
+      while (m < marks.length && marks[m][0] < at) m++;
+      if (batchable && m < marks.length && marks[m][0] === at) {
+        const [s, e] = marks[m++];
+        const ids = hist.slice(s, e);
+        await this._stepBatch(ids, s, false);
+        this.history.push(...ids);
+        this.batches.push([s, e]);
+        this.pos = e;
+      } else {
+        await this._step(hist[at], at, false);
+        this.history.push(hist[at]);
+        this.pos = at + 1;
+      }
+      if (this.pos - reported >= 4 || this.pos === hist.length) {
+        reported = this.pos;
+        this._emit("replay-progress", { done: this.pos, total: hist.length });
       }
     }
     this._emit("replayed", { total: hist.length, ms: Math.round(performance.now() - t0) });
-    return logits;
   }
 
   // ---------------------------------------------------------------- recovery
@@ -859,7 +979,12 @@ export class Room {
   }
 
   // ---------------------------------------------------------------- generate
-  async _step(tokenId, pos) {
+  //
+  // `wantLogits: false` skips the LM head. It is the largest single matvec in the
+  // model (vocab x hidden: about nine layers' worth on Qwen3 0.6B), and most
+  // positions -- every prompt token but the last, every replayed token, the
+  // turn-closing tokens -- exist only to fill the KV caches.
+  async _step(tokenId, pos, wantLogits = true) {
     let x = await this.engine.embedRun(tokenId, pos);
     if (this.next) {
       // this.next is only repointed once a re-deal actually runs (inside
@@ -880,43 +1005,127 @@ export class Room {
       if (!x) throw new Error("the chain did not answer in time");
       this.stats.hops.push(performance.now() - t0);
     }
-    return await this.engine.headFromHidden(x);
+    return wantLogits ? await this.engine.headFromHidden(x) : null;
   }
 
   // Advance the conversation by one token, surviving a device that leaves while the
   // lap is in flight. History is appended only after the step succeeds, so a recovery
   // replays exactly what was actually processed -- no more, no less.
-  async _feed(tokenId) {
+  async _feed(tokenId, { wantLogits = true } = {}) {
     const pos = this.pos;
-    const logits = await this._stepSafe(tokenId, pos);
+    const logits = await this._stepSafe(tokenId, pos, wantLogits);
     this.history.push(tokenId);
     this.pos = pos + 1;
     return logits;
   }
 
-  async _stepSafe(tokenId, pos) {
+  async _stepSafe(tokenId, pos, wantLogits = true) {
     try {
-      return await this._step(tokenId, pos);
+      return await this._step(tokenId, pos, wantLogits);
     } catch (e) {
       if (this.recovering) throw e;               // already recovering; do not nest
       const healed = await this._recover(e.message);
       if (!healed) throw e;
       // _replay left this.pos exactly where it was, so the same position is retried
       // against the new chain.
-      return await this._step(tokenId, pos);
+      return await this._step(tokenId, pos, wantLogits);
     }
   }
 
+  // Whether a prompt can go round as batched laps. The host's engine needs the
+  // batch calls, and every device in the chain must have announced that it reads
+  // batched frames (see _announce); otherwise one lap per token, as before.
+  _canBatch() {
+    if (!this.batchPrefill || typeof this.engine?.embedRunBatch !== "function") return false;
+    const roster = this.peers;
+    return this.chain.every((id) => roster.find((p) => p.id === id)?.meta?.batch === true);
+  }
+
+  // One lap for a run of consecutive positions: every device runs its layers over
+  // all of them in one go, and the last stage returns only the final position's
+  // hidden state. Logits for that position, and only if asked for.
+  async _stepBatch(ids, pos0, wantLogits) {
+    const D = this.spec.hidden;
+    const xs = await this.engine.embedRunBatch(ids, pos0);
+    let last;
+    if (this.next) {
+      // Same reason as in _step: fail at once rather than send into a dead link.
+      if (this._deadPeers.has(this.next)) throw new Error(`${this.next} already left the chain`);
+      const key = "b" + pos0;
+      last = await new Promise((resolve) => {
+        this.waiting.set(key, resolve);
+        this.mesh.sendFrame(this.next, { t: "hidden-b", pos: pos0, n: ids.length, data: packWire(xs, this.wireEnc) });
+        // Every device does n positions of work in this lap, so it gets a budget
+        // that grows with n on top of a single lap's.
+        setTimeout(() => {
+          if (this.waiting.has(key)) { this.waiting.delete(key); resolve(null); }
+        }, 20000 + 1000 * ids.length);
+      });
+      if (!last) throw new Error("the chain did not answer in time");
+    } else {
+      last = xs.subarray((ids.length - 1) * D);
+    }
+    return wantLogits ? await this.engine.headFromHidden(last) : null;
+  }
+
+  async _stepBatchSafe(ids, pos0, wantLogits) {
+    try {
+      return await this._stepBatch(ids, pos0, wantLogits);
+    } catch (e) {
+      if (this.recovering) throw e;
+      const healed = await this._recover(e.message);
+      if (!healed) throw e;
+      return await this._stepBatch(ids, pos0, wantLogits);
+    }
+  }
+
+  async _feedBatch(ids, { wantLogits = true } = {}) {
+    const pos0 = this.pos;
+    const logits = await this._stepBatchSafe(ids, pos0, wantLogits);
+    this.history.push(...ids);
+    this.batches.push([pos0, pos0 + ids.length]);
+    this.pos = pos0 + ids.length;
+    return logits;
+  }
+
+  // Feed a run of tokens whose intermediate logits nobody reads: a turn's prompt,
+  // or the tokens that close a turn. In chunks of PREFILL_CHUNK, one lap each, when
+  // the chain can take batched frames; one lap per token when it cannot. Either way
+  // the LM head runs at most once, for the last position, and only if wanted.
+  //
+  // The check is per chunk, not per prompt: a recovery in the middle of a long
+  // prompt can re-plan onto a chain that answers differently.
+  async _prefill(ids, { wantLogits = true } = {}) {
+    let logits = null;
+    for (let off = 0; off < ids.length; ) {
+      if (this._canBatch()) {
+        const chunk = ids.slice(off, off + PREFILL_CHUNK);
+        off += chunk.length;
+        logits = await this._feedBatch(chunk, { wantLogits: wantLogits && off === ids.length });
+      } else {
+        const id = ids[off++];
+        logits = await this._feed(id, { wantLogits: wantLogits && off === ids.length });
+      }
+    }
+    return logits;
+  }
+
   // ChatML, and only for the turn being added. `SYSTEM` is prepended once.
-  _turnPrompt(text) {
+  //
+  // `think: false` asks a model that reasons in a <think> block (Qwen3) to answer
+  // straight away. This is the same thing Qwen3's own chat template does for
+  // enable_thinking=False: open the assistant turn with an empty think block, so
+  // the model continues after it. Ignored for models without one.
+  _turnPrompt(text, { think = true } = {}) {
     const first = this.turns.length === 0;
     const sys = first ? `<|im_start|>system
 ${SYSTEM}<|im_end|>
 ` : "";
+    const skipThinking = this.descriptor?.thinking && think === false ? "<think>\n\n</think>\n\n" : "";
     return `${sys}<|im_start|>user
 ${text}<|im_end|>
 <|im_start|>assistant
-`;
+${skipThinking}`;
   }
 
   // How much of the context window is spoken for. The limit is real and finite, so
@@ -934,9 +1143,12 @@ ${text}<|im_end|>
   // model's <think> block can legitimately run long, and 60 was tuned for
   // SmolLM2's CPU speed, not for a model that reasons before it answers. An
   // explicit override still wins, for callers that want one.
-  async generate(text, askedBy = null, { maxTokens = null } = {}) {
+  //
+  // `think` is the asker's choice, not the host's: a question from another device
+  // carries it in the "ask" message.
+  async generate(text, askedBy = null, { maxTokens = null, think = this.think } = {}) {
     if (this.busy) return;
-    if (!this.isHost) { this.mesh.send(this.hostId, { t: "ask", text }); return; }
+    if (!this.isHost) { this.mesh.send(this.hostId, { t: "ask", text, think }); return; }
     const requested = maxTokens ?? getModel(this.model).maxTokensDefault ?? 60;
 
     // Refuse a question there is no room to ANSWER, rather than starting one and
@@ -949,7 +1161,7 @@ ${text}<|im_end|>
     // written to prevent. The fix is upstream SwarmLLM's: derive the cap from what
     // is actually left (`maxNew = min(MAX_NEW, MAX_SEQ - prompt)`) and refuse up
     // front when the remainder is too small to be worth starting.
-    const promptIds = this.tok.encode(this._turnPrompt(text));
+    const promptIds = this.tok.encode(this._turnPrompt(text, { think }));
     const ctx = this.context();
     // -2 for the "<|im_end|>\n" that closes the turn in the cache afterwards.
     const roomLeft = ctx.limit - ctx.used - promptIds.length - 2;
@@ -960,7 +1172,9 @@ ${text}<|im_end|>
     const cap = Math.min(requested, roomLeft);
 
     this.busy = true;
-    this.stats = { tokens: 0, ms: 0, hops: [] };
+    this._stopRequested = false;
+    this.stats = { tokens: 0, ms: 0, hops: [], prefillTokens: 0, prefillMs: 0 };
+    const sampling = this.samplingFor(think);
 
     const by = askedBy ? (this.peers.find((p) => p.id === askedBy)?.name || "someone") : "you";
     this.mesh.broadcast({ t: "gen-start", text, by });
@@ -978,14 +1192,24 @@ ${text}<|im_end|>
       // prefill rather than replaying the conversation.
       this.turns.push({ role: "user", content: text });
 
-      let logits = null;
-      for (const id of promptIds) logits = await this._feed(id);
+      // The prompt goes round in batched laps, and the LM head runs once, for its
+      // last position: the only logits anyone reads.
+      const tPrefill = performance.now();
+      let logits = await this._prefill(promptIds);
+      this.stats.prefillTokens = promptIds.length;
+      this.stats.prefillMs = performance.now() - tPrefill;
 
       let answer = "";
       let stopped = "eos";                    // why generation ended, reported in stats
+      // Tokens of this answer so far, for a presence penalty if the settings use one.
+      const seen = new Set();
       for (let n = 0; n < cap; n++) {
-        const next = argmax(logits);
+        if (this._stopRequested) { stopped = "stopped"; break; }
+        // Keyed by the position the token will occupy, so a replay after a device
+        // leaves, or a successor host with the same seed, draws the same token.
+        const next = sampleToken(logits, sampling, { seed: this.seed, pos: this.pos, seen });
         if (next === this.eosId) break;                    // <|im_end|>
+        seen.add(next);
         const piece = this.tok.decode([next]);
         answer += piece;
         this.mesh.broadcast({ t: "token", text: piece });
@@ -997,17 +1221,17 @@ ${text}<|im_end|>
         if (this.pos >= this.engine.maxSeq - 4) { stopped = "context"; this._emit("truncated"); break; }
         if (n === cap - 1) stopped = cap < requested ? "context" : "cap";
       }
-      if (stopped !== "eos") this._emit("cut-short", { why: stopped, tokens: this.stats.tokens, cap, requested });
+      // A person pressing stop is not an answer being cut short by a limit.
+      if (stopped !== "eos" && stopped !== "stopped") this._emit("cut-short", { why: stopped, tokens: this.stats.tokens, cap, requested });
       this.stats.stopped = stopped;
       this.turns.push({ role: "assistant", content: answer });
 
       // Close the assistant turn in the cache. Without this the next question
       // would run straight on from the answer instead of starting a new turn,
-      // and the model would keep writing the reply it had just finished.
-      for (const id of this.tok.encode("<|im_end|>\n")) {
-        if (this.pos >= this.engine.maxSeq - 2) break;
-        await this._feed(id);
-      }
+      // and the model would keep writing the reply it had just finished. Nothing
+      // reads these positions' logits, so they take the prefill path too.
+      const close = this.tok.encode("<|im_end|>\n");
+      await this._prefill(close.slice(0, Math.max(0, this.engine.maxSeq - 2 - this.pos)), { wantLogits: false });
     } catch (e) {
       this._emit("error", e.message);
     }
@@ -1021,10 +1245,19 @@ ${text}<|im_end|>
         ? +this.stats.hops.slice().sort((a, b) => a - b)[this.stats.hops.length >> 1].toFixed(1)
         : null,
       // "eos" = the model finished; "cap" = it hit the per-model generation cap;
-      // "context" = the window ran out. Distinguishing these is the difference
-      // between "the model is terse" and "your context is too small".
+      // "context" = the window ran out; "stopped" = someone pressed stop.
+      // Distinguishing these is the difference between "the model is terse" and
+      // "your context is too small".
       stopped: this.stats.stopped || "eos",
+      // How long the prompt took to go round, separately from decoding: the number
+      // a person feels as "time before anything appears".
+      prefill: { tokens: this.stats.prefillTokens, ms: Math.round(this.stats.prefillMs) },
+      // Enough to reproduce this answer: the same settings and seed, given the same
+      // conversation, draw the same tokens.
+      sampling: { settings: describeSampling(sampling), seed: this.seed, think: !!this.descriptor?.thinking && think !== false },
     };
+    const decodeMs = this.stats.ms - this.stats.prefillMs;
+    s.decodeTps = decodeMs > 0 ? +(this.stats.tokens / (decodeMs / 1000)).toFixed(2) : null;
     s.context = this.context();
     this.mesh.broadcast({ t: "gen-done", stats: s });
     this._emit("gen-done", s);
@@ -1044,9 +1277,12 @@ ${text}<|im_end|>
   }
 
   resetConversation() {
+    // A new conversation gets a new seed, unless one was fixed for reproducibility.
+    this.seed = this._fixedSeed ?? newSeed();
     this.engine?.reset();
     this.pos = 0;
     this.history = [];
+    this.batches = [];
     this.turns = [];
     this.mesh.broadcast({ t: "reset" });
     this._emit("reset");

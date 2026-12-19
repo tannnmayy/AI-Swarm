@@ -311,6 +311,33 @@ export class CpuEngine {
     this._matvec(this.lmHead, this.xn, C.vocab, C.hiddenSize, logits);
     return logits;
   }
+
+  // --- batched prefill -----------------------------------------------------
+  //
+  // n consecutive positions in one call, returning n hidden states back to back
+  // (n * hiddenSize floats). The room uses these to send a whole prompt chunk
+  // around the chain as one lap instead of one lap per token.
+  //
+  // This engine has no batched kernels, so both are loops over the single-token
+  // path -- which makes them bit-identical to feeding the same tokens one at a
+  // time. The saving on the CPU is network laps, not arithmetic.
+  async embedRunBatch(ids, pos0) {
+    const D = this.cfg.hiddenSize;
+    const out = new Float32Array(ids.length * D);
+    for (let i = 0; i < ids.length; i++) out.set(await this.embedRun(ids[i], pos0 + i), i * D);
+    return out;
+  }
+
+  async runHiddenBatch(xs, pos0) {
+    const D = this.cfg.hiddenSize;
+    const n = xs.length / D;
+    if (!Number.isInteger(n) || n < 1) {
+      throw new Error(`runHiddenBatch: ${xs.length} values is not a whole number of ${D}-wide hidden states`);
+    }
+    const out = new Float32Array(xs.length);
+    for (let i = 0; i < n; i++) out.set(await this.runHidden(xs.subarray(i * D, (i + 1) * D), pos0 + i), i * D);
+    return out;
+  }
 }
 
 export function argmax(a) {

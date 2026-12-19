@@ -209,5 +209,58 @@ console.log("\nprecision choice");
   })());
 }
 
+// A prompt chunk crosses the wire as one frame of n consecutive hidden states. At
+// 64 positions of Qwen3 0.6B that is 256 KB -- dozens of slices -- so reassembly is
+// exercised at a size the single-token path never reaches.
+console.log("\nbatched frames");
+{
+  const D = 1024, N = 64;
+  const run = new Float32Array(N * D);
+  for (let i = 0; i < run.length; i++) run[i] = Math.cos(i * 0.013) * 3.1 + 1e-6 * (i % 97);
+  const roundTrip = (msg, id, shuffle = false) => {
+    const slices = encodeFrame(msg, id);
+    if (shuffle) slices.reverse();
+    const rs = makeReassembler();
+    let out = null;
+    for (const s of slices) out = decodeSlice(rs, s) || out;
+    return { out, slices };
+  };
+
+  ok("a 64-position f32 batch round-trips bit-exactly, with its count and first position", (() => {
+    const { out, slices } = roundTrip({ t: "hidden-b", pos: 37, n: N, data: packWire(run, "f32") }, 40);
+    if (!out || out.t !== "hidden-b" || out.n !== N || out.pos !== 37 || slices.length < 50) return false;
+    const back = unpackWire(out.data, out.enc);
+    return back.length === run.length && back.every((v, i) => v === run[i]);
+  })());
+
+  ok("the same batch reassembles from slices arriving in reverse", (() => {
+    const { out } = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f32") }, 41, true);
+    return !!out && unpackWire(out.data, out.enc).every((v, i) => v === run[i]);
+  })());
+
+  ok("an f16 batch carries the same positions at half the bytes", (() => {
+    const a = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f32") }, 42);
+    const b = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f16") }, 43);
+    const back = unpackWire(b.out.data, b.out.enc);
+    let worst = 0;
+    for (let i = 0; i < run.length; i++) worst = Math.max(worst, Math.abs(back[i] - run[i]) / Math.max(1e-3, Math.abs(run[i])));
+    return b.out.enc === "f16" && back.length === run.length && worst <= 4.88e-4 &&
+           b.slices.length <= Math.ceil(a.slices.length / 2) + 1;
+  })());
+
+  ok("a batch return carries one position, labelled with the batch it answers", (() => {
+    const last = run.subarray((N - 1) * D);
+    const { out, slices } = roundTrip({ t: "hidden-ret-b", pos: 37, n: N, data: packWire(last, "f32") }, 44);
+    return out.t === "hidden-ret-b" && out.pos === 37 && out.n === N && slices.length === 1 &&
+           unpackWire(out.data, out.enc).every((v, i) => v === last[i]);
+  })());
+
+  ok("a subarray view is framed from its own bytes, not its parent buffer's start", (() => {
+    const view = run.subarray(5 * D, 9 * D);
+    const { out } = roundTrip({ t: "hidden-b", pos: 5, n: 4, data: packWire(view, "f32") }, 45);
+    return unpackWire(out.data, out.enc).every((v, i) => v === view[i]);
+  })());
+}
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

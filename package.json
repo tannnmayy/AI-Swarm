@@ -5,7 +5,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node tests/wire.test.mjs && node tests/split.test.mjs && node tests/plan.test.mjs && node tests/recovery.test.mjs && node tests/qr.test.mjs && node tests/markdown.test.mjs && node tests/gpu-adapter.test.mjs && node tests/delivery.test.mjs && node tests/static.test.mjs && node tests/room-protocol.test.mjs",
+    "test": "node tests/wire.test.mjs && node tests/split.test.mjs && node tests/plan.test.mjs && node tests/recovery.test.mjs && node tests/qr.test.mjs && node tests/markdown.test.mjs && node tests/gpu-adapter.test.mjs && node tests/delivery.test.mjs && node tests/static.test.mjs && node tests/room-protocol.test.mjs && node tests/room-chain.test.mjs && node tests/sampling.test.mjs",
     "test:wire": "node tests/wire.test.mjs",
     "test:split": "node tests/split.test.mjs",
     "test:plan": "node tests/plan.test.mjs",
@@ -27,7 +27,9 @@
     "test:qr": "node tests/qr.test.mjs && python tools/qr-verify.py",
     "test:markdown": "node tests/markdown.test.mjs",
     "test:static": "node tests/static.test.mjs",
-    "test:room": "node tests/room-protocol.test.mjs"
+    "test:room": "node tests/room-protocol.test.mjs",
+    "test:room-chain": "node tests/room-chain.test.mjs",
+    "test:sampling": "node tests/sampling.test.mjs"
   },
   "dependencies": {
     "pptxgenjs": "^4.0.1",

@@ -420,5 +420,47 @@ export class GpuEngineAdapter {
     try { return await this.dense.headFromHidden(x); }
     catch (e) { checkDeviceLost(this.device); throw e; }
   }
+
+  // Batched prefill: n consecutive positions per call, n hidden states back to back.
+  //
+  // DenseEngine's batched kernels are exactly four columns wide, and a four-column
+  // pass writes the KV slots of all four positions it covers, so only whole groups
+  // of four go through them; a remainder of one to three runs through the
+  // single-token path. That grouping is a pure function of (pos0, n), and it has to
+  // be: the batched and single-token kernels sum in different orders, so the same
+  // position processed both ways differs in the last bits. room/room.js records
+  // which ranges were batched so a recovery replay repeats them exactly.
+  async embedRunBatch(ids, pos0) {
+    const D = this.cfg.hidden_size, n = ids.length;
+    this._checkSpan(pos0, n);
+    const out = new Float32Array(n * D);
+    try {
+      let i = 0;
+      for (; n - i >= 4; i += 4) out.set(await this.dense.embedRunBatch(ids.slice(i, i + 4), pos0 + i), i * D);
+      for (; i < n; i++) out.set(await this.dense.embedRun(ids[i], pos0 + i), i * D);
+    } catch (e) { checkDeviceLost(this.device); throw e; }
+    return out;
+  }
+  async runHiddenBatch(xs, pos0) {
+    const D = this.cfg.hidden_size, n = xs.length / D;
+    if (!Number.isInteger(n) || n < 1) {
+      throw new Error(`runHiddenBatch: ${xs.length} values is not a whole number of ${D}-wide hidden states`);
+    }
+    this._checkSpan(pos0, n);
+    const out = new Float32Array(xs.length);
+    try {
+      let i = 0;
+      for (; n - i >= 4; i += 4) out.set(await this.dense.runHiddenBatch(xs.subarray(i * D, (i + 4) * D), pos0 + i), i * D);
+      for (; i < n; i++) out.set(await this.dense.runHidden(xs.subarray(i * D, (i + 1) * D), pos0 + i), i * D);
+    } catch (e) { checkDeviceLost(this.device); throw e; }
+    return out;
+  }
+  // A batch past the end of the KV cache would make the GPU copy out of bounds,
+  // which WebGPU reports as a validation error and then silently skips.
+  _checkSpan(pos0, n) {
+    if (!Number.isInteger(pos0) || pos0 < 0 || pos0 + n > this.maxSeq) {
+      throw new Error(`positions [${pos0}, ${pos0 + n}) do not fit this engine's ${this.maxSeq}-position KV cache`);
+    }
+  }
   dispose() { this.device?.destroy?.(); }
 }

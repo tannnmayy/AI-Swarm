@@ -118,6 +118,33 @@ for (const layout of layouts) {
   ok("workers hold no embedding table and no LM head", workersClean);
 }
 
+// ---------------------------------------------------------------- batched calls
+// A prompt now crosses the chain as one batched lap. On the CPU engine the batch
+// calls are the single-token path n times over, so a split batch must reproduce
+// the whole model's prompt logits exactly.
+console.log("\nbatched calls (embedRunBatch / runHiddenBatch)");
+{
+  const D = whole.cfg.hiddenSize;
+  const host = await CpuEngine.load(DIR, { layerRange: [0, 13], hasEmbed: true, hasHead: true });
+  const worker = await CpuEngine.load(DIR, { layerRange: [13, 30] });
+  const enc = chooseEncoding(D);
+  const xs = await host.embedRunBatch(ids, 0);
+  const ys = await worker.runHiddenBatch(unpackWire(packWire(xs, enc), enc), 0);
+  const logits = await host.headFromHidden(unpackWire(packWire(ys.subarray((ids.length - 1) * D), enc), enc));
+
+  whole.reset();
+  let want = null;
+  for (let p = 0; p < ids.length; p++) want = await whole.headFromHidden(await whole.embedRun(ids[p], p));
+  let worst = 0;
+  for (let i = 0; i < want.length; i++) worst = Math.max(worst, Math.abs(logits[i] - want[i]));
+  ok("a split batched prompt gives bit-identical logits to the whole model, token by token", worst === 0,
+     worst ? "worst delta " + worst.toExponential(3) : "");
+  ok("the batch returns one hidden state per position", xs.length === ids.length * D && ys.length === ids.length * D);
+  let threw = false;
+  try { await worker.runHiddenBatch(new Float32Array(D + 1), 0); } catch { threw = true; }
+  ok("a batch that is not a whole number of hidden states is refused", threw);
+}
+
 // ---------------------------------------------------------------- download claim
 console.log("\ndownload footprint");
 {

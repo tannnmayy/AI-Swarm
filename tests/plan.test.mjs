@@ -29,6 +29,14 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 const manifest = JSON.parse(await readFile(join(ROOT, "models/smollm2-135m/manifest.json"), "utf8"));
 const spec = modelSpec(manifest, { precision: "f32", maxSeq: 512 });
 
+// The most predicted time the allocator may trade for balance. scheduler/plan.js
+// breaks ties with BALANCE_EPS (1e-6) times the sum of squared loads, and documents
+// that this can move the result by at most ~L^2 x 1e-6 ms (9e-4 ms at 30 layers).
+// Comparisons against an exact optimum must allow exactly that much: with a 1e-6
+// tolerance they failed at random whenever two generated devices landed within a
+// few hundred-thousandths of a ms/layer of each other.
+const TIE_BREAK_MS = 1e-6 * spec.layers ** 2;
+
 console.log(`\nmodel: ${spec.label}`);
 console.log(`  ${spec.layers} layers · layer ${(spec.layerBytes / MB).toFixed(1)} MB + ${(spec.kvBytesPerLayer / MB).toFixed(2)} MB KV · embed ${(spec.embedBytes / MB).toFixed(0)} MB`);
 console.log(`  LM head = ${spec.headRatio.toFixed(2)} layers of arithmetic, host-serial`);
@@ -77,7 +85,7 @@ console.log("\nallocation (DP)");
     const a2 = allocate(spec, c, spec.layers);
     const g = greedy(c, spec.layers);
     if (!a2 && g == null) continue;
-    if (!a2 || g == null || !near(a2.costMs, g, 1e-6)) {
+    if (!a2 || g == null || !near(a2.costMs, g, TIE_BREAK_MS)) {
       mismatch = { counts: a2?.counts, dp: a2?.costMs, greedy: g, ms: c.map((d) => +d.msPerLayer.toFixed(2)) };
       break;
     }
@@ -273,7 +281,7 @@ console.log("\ninvariants (every strategy, many random rooms)");
       for (const s of STRATEGIES) {
         if (s === "optimal" || !results[s]) continue;
         const gap = results.optimal.predicted.totalMs - results[s].predicted.totalMs;
-        if (gap > 1e-6) { optimalLosses++; worstLoss = Math.max(worstLoss, gap); }
+        if (gap > TIE_BREAK_MS) { optimalLosses++; worstLoss = Math.max(worstLoss, gap); }
       }
     }
   }

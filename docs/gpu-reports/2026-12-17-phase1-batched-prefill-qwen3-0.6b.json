@@ -1,0 +1,94 @@
+{
+  "t": "2026-12-17T19:18Z (session start; every run below followed within about 25 minutes)",
+  "phase": "Roadmap Phase 1.1 + 1.2 — the LM head runs only where logits are read; a prompt goes round the chain as batched laps",
+  "model": "qwen3-0.6b",
+  "modelFile": "models/qwen3-0.6b/Qwen3-0.6B-Q8_0.gguf (local mirror, byte-verified earlier)",
+  "gpu": { "vendor": "amd", "architecture": "gcn-5", "shaderF16": true },
+  "browser": "Claude/19.28495.1 Chrome/156.0.8078.129 (the app's browser pane; in it WebGPU exposes only this integrated GPU)",
+
+  "codeUnderTest": [
+    { "file": "engine/gpu-adapter.mjs", "change": "embedRunBatch(ids, pos0) / runHiddenBatch(xs, pos0): whole groups of four positions on DenseEngine's four-column kernels, a remainder of one to three on the single-token path; refuses a span past the KV cache." },
+    { "file": "engine/cpu.mjs", "change": "The same two calls as loops over the single-token path (bit-identical by construction)." },
+    { "file": "room/room.js", "change": "_prefill(): prompt and turn-closing tokens go round in chunks of 64 as 'hidden-b' frames; the last stage returns only the final position ('hidden-ret-b'); the LM head runs once per prompt. room.batches records batched ranges and _replay() repeats them exactly. Devices announce batch: true; a chain with a device that does not falls back to one lap per token." }
+  ],
+
+  "soloEngine": {
+    "prompt": "<|im_start|>system\nYou are a helpful AI assistant running across several devices at once.<|im_end|>\n<|im_start|>user\nThe sky is blue and the grass is green.<|im_end|>\n<|im_start|>assistant\n",
+    "promptTokens": 36,
+    "promptTokenizationMatchesTransformersReference": true,
+    "maxSeq": 512,
+    "prefillMs": {
+      "oldPath_lapAndHeadPerToken": 1458,
+      "singleTokens_headOnce": 1044,
+      "batched_headOnce": 515
+    },
+    "promptLogits_batchedVsSingleTokenKernels": { "maxAbs": 2.3365e-5, "rel": 7.614e-7, "argmaxSame": true },
+    "generatedTokenIds": {
+      "singleTokenPath": [151667, 198, 32313, 11, 279, 1196, 9733, 429, 279, 12884, 374, 6303],
+      "batchedPath": [151667, 198, 32313, 11, 279, 1196, 9733, 429, 279, 12884, 374, 6303],
+      "golden": [151667, 198, 32313, 11, 279, 1196, 9733, 429, 279, 12884, 374, 6303],
+      "goldenSource": "docs/gpu-reports/2026-09-10-phase3-qwen3-0.6b-split-golden.json, itself matched to transformers fp32 in docs/gpu-reports/2026-09-10-phase-b-reference-check.json",
+      "allMatch": true
+    },
+    "decoded": "<think>\nOkay, the user mentioned that the sky is blue"
+  },
+
+  "splitEngines_14plus14_batched": {
+    "setup": "host [0,14) with embedding and head, worker [14,28), on two separate WebGPU device acquisitions; f32 hidden states between them",
+    "promptLogitsVsSoloBatched": { "maxAbs": 0, "rel": 0 },
+    "generatedTokenIds": [151667, 198, 32313, 11, 279, 1196, 9733, 429, 279, 12884, 374, 6303],
+    "matchesGolden": true
+  },
+
+  "liveTwoTabRoom": {
+    "transport": "real WebRTC data channels between two browser tabs, real signalling over /signal, prompt typed into room.html",
+    "room": "ULEG",
+    "strategy": "even (forced; the planner would otherwise run solo)",
+    "hostRange": [0, 14],
+    "workerRange": [14, 28],
+    "wire": "f32",
+    "hostSawBatchCapableChain": true,
+    "calibratedMsPerLayer": { "joinProbe": { "host": 10.3, "worker": 10.4 }, "afterLoading": { "host": 1.2, "worker": 2.1 } },
+    "firstAnswer": {
+      "generatedTokens": 182,
+      "stopped": "eos",
+      "prefill": { "tokens": 36, "ms": 602 },
+      "decodeTokensPerSec": 18.63,
+      "overallTokensPerSec": 17.55,
+      "medianLapMs": 20.3,
+      "first12GeneratedTokensMatchGolden": true,
+      "batchedRanges": [[0, 36], [218, 220]]
+    },
+    "promptPathComparison_36tokens": [
+      { "path": "batched", "prefillMs": 575, "matchesGolden": true },
+      { "path": "one lap per token, head once", "prefillMs": 1206, "matchesGolden": true },
+      { "path": "old path: lap + head per token", "prefillMs": 1608, "matchesGolden": true },
+      { "path": "batched", "prefillMs": 564, "matchesGolden": true },
+      { "path": "one lap per token, head once", "prefillMs": 1243, "matchesGolden": true },
+      { "path": "old path: lap + head per token", "prefillMs": 1599, "matchesGolden": true }
+    ],
+    "promptPathComparison_198tokens": {
+      "batchedMs": 4000,
+      "oldPathMs": 9946,
+      "speedup": 2.49,
+      "sameFirst6GeneratedTokens": true
+    },
+    "mirroredToWorker": true
+  },
+
+  "interpretation": [
+    "Output is token-identical on every path: single-token, batched, batched across a 14+14 split, and live over WebRTC; the split equals solo bit for bit on the batched path.",
+    "A 36-token prompt in the live two-tab room went from about 1.60 s to about 0.57 s (2.8x). Skipping the LM head alone accounts for about 23% of that.",
+    "At 198 tokens the gain is 2.49x. The batched path reads the weights once per four positions, so the remaining per-token cost is increasingly the attention kernels, which grow with position (docs/RESEARCH_ROADMAP.md, 2.3 and Phase 2.2), plus the fixed four-column kernel width.",
+    "Batched and single-token kernels differ in the last bits (7.6e-7 relative on the prompt's logits), which is why a recovery replay repeats each recorded batch as a batch rather than regrouping positions.",
+    "Both tabs share one integrated GPU and their WebRTC hop is loopback. On a real network every per-token lap also pays the link's latency, which the batched path removes; that larger gap is expected but was not measured here."
+  ],
+
+  "notCoveredThisSession": [
+    "A device leaving mid-batch on the GPU path in a live room (covered on the CPU engine by tests/room-chain.test.mjs, including replay of recorded batches).",
+    "Qwen3 1.7B, whose f16 wire makes split-vs-solo equality empirical.",
+    "Two physically separate devices."
+  ],
+
+  "regressionCheck": "npm test passing, including the new tests/room-chain.test.mjs (34) and the additions to tests/wire.test.mjs and tests/split.test.mjs."
+}

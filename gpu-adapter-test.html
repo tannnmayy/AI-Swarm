@@ -186,11 +186,11 @@ async function run() {
   };
 
   const ids = [3, 17, 42];
-  let ref;
+  let ref, fileBuf, cfg;
   try {
-    const fileBuf = await (await fetch(FIXTURE_URL)).arrayBuffer();
+    fileBuf = await (await fetch(FIXTURE_URL)).arrayBuffer();
     const header = parseGGUFHeader(fileBuf, { skipTokenizer: true });
-    const cfg = cfgFromGGUFMeta(header, { archHint: "qwen3" });
+    cfg = cfgFromGGUFMeta(header, { archHint: "qwen3" });
     row("Fixture", "parsed cfg", `${cfg.num_hidden_layers} layers, hidden ${cfg.hidden_size}, vocab ${cfg.vocab_size}`, "ok");
     ref = await cpuReference(fileBuf, cfg, ids);
   } catch (e) {
@@ -252,10 +252,60 @@ async function run() {
   row("Split (host + worker)", "layerRange [0,1)+[1,2) matches whole-model [0,2)", wholeOk && splitOk ? "both match the same reference" : "n/a", wholeOk && splitOk ? "ok" : "warn");
   R.split = { ok: splitOk, maxDiff: splitDiff ? +splitDiff.maxDiff.toExponential(5) : null };
 
+  // ---------------------------------------------------------- batched prefill
+  // The room sends a prompt round the chain as batched laps. Six positions go
+  // through embedRunBatch / runHiddenBatch: one group of four on the engine's
+  // four-column kernels and two on the single-token path, exactly as the adapter
+  // splits them. Checked against the same independent CPU reference, whole and
+  // split, and against the single-token path on this GPU.
+  row("Batched prefill", "status", "running…", "dim");
+  let batchOk = false, batchDiff = null, batchSplitDiff = null, batchVsSingle = null;
+  try {
+    const ids6 = [3, 17, 42, 5, 60, 11];
+    const ref6 = await cpuReference(fileBuf, cfg, ids6);
+    const D = cfg.hidden_size;
+    const whole = await createEngine(descriptor, { layerRange: [0, 2], hasEmbed: true, hasHead: true, maxSeq: 8, device, caps });
+    const xs = await whole.embedRunBatch(ids6, 0);
+    const logitsB = await whole.headFromHidden(xs.subarray((ids6.length - 1) * D));
+    batchDiff = relDiff(ref6.logits, logitsB);
+
+    whole.reset();
+    let logitsS = null;
+    for (let pos = 0; pos < ids6.length; pos++) logitsS = await whole.headFromHidden(await whole.embedRun(ids6[pos], pos));
+    batchVsSingle = relDiff(logitsS, logitsB);
+
+    const acquired3 = await acquireDevice({ requireShaderF16: false });
+    const host = await createEngine(descriptor, { layerRange: [0, 1], hasEmbed: true, hasHead: false, maxSeq: 8, device: acquired3.device, caps: acquired3.caps });
+    const worker = await createEngine(descriptor, { layerRange: [1, 2], hasEmbed: false, hasHead: true, maxSeq: 8, device: acquired3.device, caps: acquired3.caps });
+    const ys = await worker.runHiddenBatch(await host.embedRunBatch(ids6, 0), 0);
+    const logitsSplit = await worker.headFromHidden(ys.subarray((ids6.length - 1) * D));
+    batchSplitDiff = relDiff(ref6.logits, logitsSplit);
+    const splitVsWhole = relDiff(logitsB, logitsSplit);
+    acquired3.device.destroy?.();
+
+    batchOk = !batchDiff.nan && batchDiff.maxDiff < 2e-3 && !batchSplitDiff.nan && batchSplitDiff.maxDiff < 2e-3;
+    row("Batched prefill", "whole, relative max diff vs CPU reference", batchDiff.maxDiff.toExponential(2), batchDiff.maxDiff < 2e-3 ? "ok" : "bad");
+    row("Batched prefill", "split, relative max diff vs CPU reference", batchSplitDiff.maxDiff.toExponential(2), batchSplitDiff.maxDiff < 2e-3 ? "ok" : "bad");
+    row("Batched prefill", "split batch vs whole batch", splitVsWhole.maxDiff === 0 ? "bit-exact" : splitVsWhole.maxDiff.toExponential(2), splitVsWhole.maxDiff === 0 ? "ok" : "warn");
+    row("Batched prefill", "batched vs single-token kernels on this GPU", batchVsSingle.maxDiff.toExponential(2), "dim");
+    R.batched = {
+      ok: batchOk,
+      maxDiff: +batchDiff.maxDiff.toExponential(5),
+      splitMaxDiff: +batchSplitDiff.maxDiff.toExponential(5),
+      splitVsWholeMaxDiff: +splitVsWhole.maxDiff.toExponential(5),
+      vsSingleTokenMaxDiff: +batchVsSingle.maxDiff.toExponential(5),
+    };
+  } catch (e) {
+    row("Batched prefill", "error", String(e.stack || e), "bad");
+    R.batched = { ok: false, error: String(e.message || e) };
+  }
+  cards.get("Batched prefill").querySelectorAll(".row")[0].children[1].textContent = batchOk ? "matches CPU reference" : "MISMATCH";
+  cards.get("Batched prefill").querySelectorAll(".row")[0].children[1].className = "v " + (batchOk ? "ok" : "bad");
+
   device.destroy?.();
-  const allOk = wholeOk && splitOk;
+  const allOk = wholeOk && splitOk && batchOk;
   finish(allOk ? "PASS" : "FAIL",
-    allOk ? "The adapter/factory boundary (engine/gpu-adapter.mjs, engine/factory.mjs) loads a real GGUF over a real range request and computes correctly, whole and split. Phase 2's exit gate is met on this hardware."
+    allOk ? "The adapter/factory boundary (engine/gpu-adapter.mjs, engine/factory.mjs) loads a real GGUF over a real range request and computes correctly, whole, split and batched."
           : "A numerical or loading mismatch — do not treat Qwen3 0.6B as reachable until this is understood.",
     R);
 }

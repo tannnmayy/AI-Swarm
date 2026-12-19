@@ -106,6 +106,16 @@ const PROVENANCE = {
   },
 };
 
+// How each Qwen3 model asks to be decoded, from the "Best Practices" section of the
+// Qwen3 model cards: one setting for thinking mode, another for non-thinking mode.
+// The cards also warn that greedy decoding in thinking mode can degrade into
+// endless repetition, which is why the room no longer defaults to it for Qwen3.
+// room/sampling.js reads these; temperature 0 there means greedy.
+const QWEN3_SAMPLING = Object.freeze({
+  thinking: Object.freeze({ temperature: 0.6, topP: 0.95, topK: 20, minP: 0 }),
+  nonThinking: Object.freeze({ temperature: 0.7, topP: 0.8, topK: 20, minP: 0 }),
+});
+
 function ggufSources(p) {
   return {
     [ORIGIN.UPSTREAM]: {
@@ -146,6 +156,9 @@ export const MODELS = {
     layers: 30,
     maxSeqDefault: 512,
     maxTokensDefault: 60,
+    // No model-card decoding settings are recorded for SmolLM2 here, and greedy keeps
+    // the recorded CPU demo and its tests deterministic.
+    sampling: { default: { temperature: 0 } },
     wireDtype: "f32",
     capabilityRequirements: { webgpu: false },
     why: "The working two-device demo: 134 tests, a recorded live run at 4.99 tok/s, " +
@@ -186,6 +199,10 @@ export const MODELS = {
     // 2048-position window above still leaves ~1400 positions for follow-up turns.
     // room.js lowers this further, per turn, when less context than that remains.
     maxTokensDefault: 640,
+    // Qwen3 can answer with or without a <think> block first (room.js _turnPrompt),
+    // and its model card gives different decoding settings for each mode.
+    thinking: true,
+    sampling: QWEN3_SAMPLING,
     // Derived, not chosen: room.js sets its wire encoding from
     // chooseEncoding(spec.hidden), never from this field. At hidden=1024 a f32
     // hidden state still fits in one SCTP slice, so this model rides the wire
@@ -237,6 +254,10 @@ export const MODELS = {
     // 2048-position window above still leaves ~1400 positions for follow-up turns.
     // room.js lowers this further, per turn, when less context than that remains.
     maxTokensDefault: 640,
+    // Qwen3 can answer with or without a <think> block first (room.js _turnPrompt),
+    // and its model card gives different decoding settings for each mode.
+    thinking: true,
+    sampling: QWEN3_SAMPLING,
     // Derived from chooseEncoding(2048), not chosen here. Unlike 0.6B, this model
     // is wide enough that an f32 hidden state would cost a second SCTP slice per
     // hop, so it rides the wire as LOSSY f16 -- which means split-vs-solo output
@@ -273,6 +294,10 @@ export const MODELS = {
     // 2048-position window above still leaves ~1400 positions for follow-up turns.
     // room.js lowers this further, per turn, when less context than that remains.
     maxTokensDefault: 640,
+    // Qwen3 can answer with or without a <think> block first (room.js _turnPrompt),
+    // and its model card gives different decoding settings for each mode.
+    thinking: true,
+    sampling: QWEN3_SAMPLING,
     wireDtype: "f16",
     sourceRevision: describeProvenance(PROVENANCE["qwen3-4b"]),
     minRoomEnvelopeBytes: Math.round(4.6 * GB),
