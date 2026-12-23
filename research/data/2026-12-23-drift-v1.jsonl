@@ -1,0 +1,24 @@
+{"from":"nvidia","to":"amd","q":"0-4","case":"f32, same chip","positions":480,"exact":480,"maxDiff":0,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0}
+{"from":"nvidia","to":"amd","q":"0-4","case":"f32, other vendor","positions":480,"exact":0,"maxDiff":0.000029,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0.8}
+{"from":"nvidia","to":"amd","q":"0-4","case":"f16, other vendor","positions":480,"exact":3,"maxDiff":0.0015,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":12.1}
+{"from":"nvidia","to":"amd","q":"0-4","case":"f16, other vendor, cut 14->10","positions":480,"exact":0,"maxDiff":0.011,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":287.3}
+# 122s
+{"from":"nvidia","to":"amd","q":"4-8","case":"f32, same chip","positions":480,"exact":480,"maxDiff":0,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0}
+{"from":"nvidia","to":"amd","q":"4-8","case":"f32, other vendor","positions":480,"exact":0,"maxDiff":0.000031,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0.8}
+{"from":"nvidia","to":"amd","q":"4-8","case":"f16, other vendor","positions":480,"exact":1,"maxDiff":0.0024,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":11.5}
+{"from":"nvidia","to":"amd","q":"4-8","case":"f16, other vendor, cut 14->10","positions":480,"exact":0,"maxDiff":0.011,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":275}
+# 152s
+{"from":"amd","to":"nvidia","q":"0-4","case":"f32, same chip","positions":480,"exact":480,"maxDiff":0,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0}
+{"from":"amd","to":"nvidia","q":"0-4","case":"f32, other vendor","positions":480,"exact":0,"maxDiff":0.000033,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0.9}
+{"from":"amd","to":"nvidia","q":"0-4","case":"f16, other vendor","positions":480,"exact":0,"maxDiff":0.0021,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":10.7}
+{"from":"amd","to":"nvidia","q":"0-4","case":"f16, other vendor, cut 14->10","positions":480,"exact":0,"maxDiff":0.012,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":282.9}
+# 253s
+{"from":"amd","to":"nvidia","q":"4-8","case":"f32, same chip","positions":480,"exact":480,"maxDiff":0,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0}
+{"from":"amd","to":"nvidia","q":"4-8","case":"f32, other vendor","positions":480,"exact":0,"maxDiff":0.000035,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0.9}
+{"from":"amd","to":"nvidia","q":"4-8","case":"f16, other vendor","positions":480,"exact":1,"maxDiff":0.0017,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":11.1}
+{"from":"amd","to":"nvidia","q":"4-8","case":"f16, other vendor, cut 14->10","positions":480,"exact":0,"maxDiff":0.01,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":275.6}
+# 211s
+{"from":"nvidia","to":"amd","q":"0-4","case":"f16, other vendor, cut 14->10, old rounding point kept","positions":480,"exact":0,"maxDiff":0.0068,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":37.9}
+# 70s
+{"from":"nvidia","to":"nvidia","q":"0-3","case":"f16, other vendor, cut 14->10, old rounding point kept","positions":360,"exact":360,"maxDiff":0,"greedyFlips":0,"sampledFlips":0,"expectedPerMillion":0}
+# 55s
