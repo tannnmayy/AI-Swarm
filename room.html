@@ -2,942 +2,149 @@
 <!--
   The room.
 
-  The visual design — palette, type scale, the join-screen/room-screen split, the
-  sidebar-plus-chat layout, peer cards, the per-device load card, chat bubbles and
-  toasts — is adapted from SwarmLLM's room page (https://github.com/Nehanth/swarmllm,
-  MIT), the same project engine/upstream/ is imported from. See
-  THIRD_PARTY_NOTICES.md and UPSTREAM.md.
+  The visual design (the palette, the type pairing, the pill shapes, the split between
+  a join screen and a room, a side column of device cards beside a chat, per-device
+  load bars, toasts) began as an adaptation of the room page of Pooled, formerly
+  SwarmLLM (https://github.com/Nehanth/pooled, MIT), the project engine/upstream/ is
+  imported from. See THIRD_PARTY_NOTICES.md and UPSTREAM.md.
 
-  The wiring underneath is this project's own: room/room.js's Room, the scheduler's
-  placement comparison, the delivery resolver, and the recovery path all keep the
-  interfaces they already had. Nothing about the model, the plan or the protocol
-  changed to fit this page.
+  The ring, the explainer and everything underneath are this project's own. This file
+  is only the skeleton: ui/room-page.js draws all of it from room.state().
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Room · AI Swarm</title>
+<meta name="description" content="Open a room, bring in your other devices, and chat with a model none of them could hold alone.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
-<title>AI Swarm · room</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --bg: #f5f4ee;
-    --panel: #fbfaf5;
-    --panel-2: #efede6;
-    --border: #e1ded2;
-    --text: #16171c;
-    --muted: #8b877a;
-    --faint: #c4c0b1;
-    --accent: #2b4eff;
-    --ok: #1a7f37;
-    --warn: #b58500;
-    --err: #d1242f;
-    --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; }
-  body {
-    background: var(--bg);
-    background-image: radial-gradient(var(--border) 1px, transparent 1px);
-    background-size: 26px 26px;
-    color: var(--text);
-    font: 15px/1.55 var(--sans);
-    display: flex; flex-direction: column;
-    -webkit-font-smoothing: antialiased;
-  }
-  ::selection { background: var(--accent); color: #fff; }
-  .hide { display: none !important; }
-
-  header {
-    display: flex; align-items: center; gap: 14px;
-    padding: 14px max(20px, 3vw);
-    padding-top: max(14px, env(safe-area-inset-top));
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 85%, transparent);
-    backdrop-filter: blur(10px);
-    flex: none;
-  }
-  .logo { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
-  .logo em { font-style: normal; color: var(--accent); }
-  .logo a { color: inherit; text-decoration: none; }
-  .tagline { font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--muted); text-transform: uppercase; }
-  .spacer { flex: 1; }
-  #room-badge {
-    display: none; font-family: var(--mono); font-size: 14px;
-    background: var(--text); color: var(--bg);
-    border: none; border-radius: 100px; padding: 8px 18px;
-    letter-spacing: 4px; font-weight: 500; cursor: pointer; transition: all .25s;
-  }
-  #room-badge:hover { background: var(--accent); }
-
-  button, input, select {
-    background: var(--panel); color: var(--text);
-    border: 1px solid var(--border); border-radius: 12px;
-    padding: 10px 16px; font-size: 14px; font-family: var(--sans);
-  }
-  button { cursor: pointer; transition: all .25s cubic-bezier(.2,.8,.2,1); }
-  button:hover:not(:disabled) { border-color: var(--text); transform: translateY(-1px); }
-  button:disabled { opacity: .45; cursor: default; transform: none; }
-  button.primary {
-    background: var(--text); color: var(--bg); border-color: var(--text);
-    font-family: var(--mono); font-size: 13px; border-radius: 100px; padding: 11px 22px;
-  }
-  button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); box-shadow: 0 8px 26px rgba(43,78,255,.3); }
-  button.danger { color: var(--err); border-color: #f1d4d6; }
-  button.danger:hover:not(:disabled) { border-color: var(--err); }
-  input:focus, select:focus { outline: none; border-color: var(--accent); }
-  a { color: var(--accent); }
-
-  /* ---------------- join screen ---------------- */
-  #join-screen { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px 24px 40px; overflow-y: auto; }
-  .kicker { font-family: var(--mono); font-size: 10.5px; letter-spacing: .22em; color: var(--muted); }
-  #join-screen h1 { font-size: clamp(30px, 5vw, 44px); font-weight: 700; letter-spacing: -.03em; text-align: center; line-height: 1.05; }
-  #join-screen h1 em { font-style: normal; color: var(--accent); }
-  #join-screen .blurb { color: var(--muted); font-size: 14px; text-align: center; max-width: 380px; margin-bottom: 6px; }
-  .join-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
-  #join-screen input[type=text] { width: 260px; text-align: center; padding: 13px 16px; border-radius: 100px; }
-  #room { font-family: var(--mono); letter-spacing: 6px; text-transform: uppercase; font-weight: 500; width: 190px !important; }
-  #room::placeholder { letter-spacing: normal; font-family: var(--sans); text-transform: none; }
-
-  .setup { border: 1px solid var(--border); border-radius: 18px; background: var(--panel); padding: 16px 18px; width: min(520px, 100%); display: flex; flex-direction: column; gap: 10px; }
-  .setup-k { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
-  .setup-row { display: flex; gap: 10px; flex-wrap: wrap; }
-  .setup-row > * { flex: 1; min-width: 150px; }
-  .note { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.6; }
-  .note.warn { color: var(--warn); }
-  .note.err { color: var(--err); }
-  #ready-check { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
-  #ready-check .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
-  #ready-check .dot.ok { background: var(--accent); box-shadow: 0 0 0 3px rgba(43,78,255,.15); }
-  #ready-check .dot.bad { background: var(--err); }
-
-  /* ---------------- room screen ---------------- */
-  #room-screen { flex: 1; display: flex; flex-direction: row; overflow: hidden; min-height: 0; }
-  #side {
-    width: 320px; flex: none; display: flex; flex-direction: column; gap: 10px;
-    padding: 14px; border-right: 1px solid var(--border); overflow-y: auto; overflow-x: hidden; min-height: 0;
-    background: color-mix(in srgb, var(--panel) 70%, transparent);
-  }
-  .side-k { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
-  #side-room { padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
-  #side-code { font-family: var(--mono); font-size: 26px; letter-spacing: 7px; font-weight: 500; color: var(--accent); cursor: pointer; line-height: 1.2; }
-  .side-hint { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
-  #qr-wrap { margin-top: 10px; display: none; }
-  #qr-wrap.on { display: block; }
-  #qr-wrap svg { width: 128px; height: 128px; display: block; border-radius: 8px; }
-  #qr-toggle { font-family: var(--mono); font-size: 10.5px; padding: 5px 12px; border-radius: 100px; margin-top: 8px; }
-
-  #peers { display: flex; flex-direction: column; gap: 8px; }
-  .peer-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; transition: all .3s cubic-bezier(.2,.8,.2,1); }
-  .peer-card:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(20,21,26,.06); }
-  .peer-card.self { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .peer-card.out { opacity: .55; }
-  .peer-name { font-weight: 700; display: flex; align-items: center; gap: 9px; letter-spacing: -.01em; font-size: 14px; }
-  .peer-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
-  .dot.ok { background: var(--accent); box-shadow: 0 0 0 3px rgba(43,78,255,.15); }
-  .dot.me { background: var(--text); }
-  .dot.warn { background: var(--warn); }
-  .dot.out { background: var(--faint); box-shadow: none; }
-  .peer-stats { font-family: var(--mono); font-size: 10.5px; margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; color: var(--muted); }
-  .peer-stats b { color: var(--accent); font-weight: 500; }
-  .peer-stats .out { color: var(--muted); font-style: italic; }
-
-  #ctrl { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
-  #ctrl select, #ctrl button { width: 100%; }
-  .pledge-row { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
-  .pledge-row > span:first-child { flex: none; }
-  .pledge-row input[type=range] { flex: 1; accent-color: var(--accent); }
-  .pledge-row .val { color: var(--accent); min-width: 66px; text-align: right; flex: none; }
-  #cluster-bar { font-family: var(--mono); font-size: 10.5px; color: var(--muted); padding: 2px 2px 6px; margin-top: auto; line-height: 1.7; }
-  #cluster-bar b { color: var(--text); font-weight: 500; }
-
-  /* ---------------- chat pane ---------------- */
-  #chatpane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  #chat-log { max-height: 62px; overflow-y: auto; border-bottom: 1px solid var(--border); padding: 6px max(16px, 2vw); font-family: var(--mono); font-size: 10.5px; color: var(--muted); opacity: .85; flex: none; }
-  #chat-log .ok { color: var(--accent); }
-  #chat-log .warn { color: var(--warn); }
-  #chat-log .bad { color: var(--err); }
-
-  #chat-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; min-height: 0; }
-  #ai-empty { flex: 1; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 24px; }
-  #ai-empty .big { font-family: var(--sans); font-size: 20px; font-weight: 700; letter-spacing: -.02em; color: var(--text); }
-
-  #load-card { display: none; margin: auto; width: min(500px, 92%); padding: 22px 24px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 14px 44px rgba(20,21,26,.07); }
-  #load-card.on { display: block; }
-  .lc-k { font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--muted); display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
-  .lc-k::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: blink 1.6s infinite; flex: none; }
-  .lc-k span { color: var(--text); letter-spacing: 0; }
-  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
-  .lc-row { display: grid; grid-template-columns: 108px 1fr 44px; align-items: center; gap: 12px; margin: 10px 0; font-family: var(--mono); font-size: 12px; }
-  .lc-row .n { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lc-row .n small { color: var(--muted); display: block; font-size: 10px; }
-  .lc-row .bar { height: 6px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
-  .lc-row .fill { height: 100%; width: 0%; background: var(--accent); border-radius: 4px; transition: width .6s ease; }
-  .lc-row .pct { text-align: right; color: var(--muted); }
-  .lc-row.done .pct { color: var(--accent); }
-  .lc-note { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 14px; line-height: 1.6; }
-
-  #ai-output { display: none; flex-direction: column; padding: 18px max(16px, 3vw); }
-  #ai-output.on { display: flex; }
-  .m { display: flex; flex-direction: column; margin: 8px 0; max-width: 74%; }
-  .m.user { align-self: flex-end; align-items: flex-end; margin-left: auto; }
-  .m.bot { align-self: flex-start; align-items: flex-start; }
-  .m.sys { align-self: center; align-items: center; max-width: 82%; }
-  .m .who { font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; }
-  .m .bubble { padding: 10px 14px; border-radius: 16px; font-size: 14.5px; line-height: 1.6; word-wrap: break-word; }
-  .m.user .bubble { background: var(--text); color: var(--bg); border-bottom-right-radius: 5px; }
-  .m.bot .bubble { background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
-  .m.sys .bubble { background: #fdf6e3; border: 1px solid #eadfbe; color: #6b5a24; font-family: var(--mono); font-size: 12px; text-align: center; }
-  .m .bubble h3, .m .bubble h4 { font-size: 15px; margin: 10px 0 4px; font-weight: 700; }
-  .m .bubble p { margin: 6px 0; }
-  .m .bubble p:first-child { margin-top: 0; }
-  .m .bubble p:last-child { margin-bottom: 0; }
-  .m .bubble ul, .m .bubble ol { margin: 6px 0 6px 18px; }
-  .m .bubble li { margin: 3px 0; }
-  .m .bubble code { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
-  .m .bubble pre { font-family: var(--mono); font-size: 12px; background: var(--panel-2); padding: 10px 12px; border-radius: 10px; overflow-x: auto; margin: 8px 0; }
-  .m .bubble pre code { background: none; padding: 0; }
-  .m .bubble .think { display: block; border-left: 2px solid var(--border); padding-left: 10px; margin: 4px 0 8px; color: var(--muted); font-size: 13px; }
-  .m .stats { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 5px; }
-  .m.cursor .bubble::after { content: ""; display: inline-block; width: 7px; height: 14px; background: var(--accent); vertical-align: -2px; margin-left: 3px; animation: blink 1s infinite; }
-
-  .think { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; cursor: pointer; flex: none; }
-  .think input { accent-color: var(--accent); margin: 0; }
-  #ai-row { display: flex; gap: 10px; padding: 12px max(16px, 3vw); padding-bottom: max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 85%, transparent); flex: none; }
-  #ask { flex: 1; border-radius: 100px; padding: 13px 20px; font-size: 15px; }
-
-  /* recovery banner */
-  #rec { display: none; margin: 10px max(16px, 3vw) 0; padding: 12px 16px; border-radius: 14px; background: #fdf6e3; border: 1px solid #eadfbe; flex: none; }
-  #rec.on { display: block; }
-  #rec.bad { background: #fdf0f0; border-color: #f1d4d6; }
-  #rec-head { font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--warn); display: flex; gap: 8px; align-items: center; }
-  #rec.bad #rec-head { color: var(--err); }
-  #rec-msg { font-size: 13px; margin: 6px 0 8px; line-height: 1.55; }
-  #rec-bar { height: 5px; background: rgba(0,0,0,.07); border-radius: 3px; overflow: hidden; }
-  #rec-bar i { display: block; height: 100%; width: 0; background: var(--warn); border-radius: 3px; transition: width .4s ease; }
-  #rec.bad #rec-bar i { background: var(--err); }
-
-  /* strategy comparison */
-  #cmp-wrap { padding: 0 2px; }
-  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 10.5px; }
-  th { text-align: right; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; padding: 0 0 5px; font-size: 9.5px; }
-  th:first-child, td:first-child { text-align: left; }
-  td { text-align: right; padding: 4px 0; border-top: 1px solid var(--border); color: var(--muted); }
-  tr.win td { color: var(--accent); font-weight: 500; }
-  tr.dead td { color: var(--faint); }
-  #why { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 8px; line-height: 1.6; overflow-wrap: anywhere; }
-  #why ul { margin: 0; padding-left: 14px; }
-
-  #toasts { position: fixed; top: 70px; right: max(20px, 3vw); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-  .toast { display: flex; align-items: center; gap: 9px; background: var(--text); color: var(--bg); font-family: var(--mono); font-size: 12px; padding: 10px 16px; border-radius: 100px; box-shadow: 0 10px 30px rgba(20,21,26,.2); animation: toastin .45s cubic-bezier(.2,.8,.2,1) both, toastout .4s ease-in 3.6s both; }
-  .toast::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
-  @keyframes toastin { from { opacity: 0; transform: translateX(24px) scale(.96); } to { opacity: 1; transform: none; } }
-  @keyframes toastout { to { opacity: 0; transform: translateY(-8px); } }
-
-  details.adv { border-top: 1px dashed var(--border); padding-top: 8px; }
-  details.adv summary { font-family: var(--mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); cursor: pointer; list-style: none; }
-  details.adv summary::-webkit-details-marker { display: none; }
-  details.adv summary::before { content: "▸ "; }
-  details.adv[open] summary::before { content: "▾ "; }
-  details.adv > div { padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-
-  @media (max-width: 860px) {
-    header { padding: 10px 14px; }
-    .tagline { display: none; }
-    #room-screen { flex-direction: column; }
-    #side { width: auto; flex: none; border-right: none; border-bottom: 1px solid var(--border); padding: 10px 12px; gap: 8px; overflow: visible; background: var(--panel); }
-    #side-room { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 8px 12px; }
-    #side-code { font-size: 20px; letter-spacing: 5px; }
-    #qr-wrap, #cluster-bar, #side > .side-k { display: none; }
-    input, select, textarea { font-size: 16px; }   /* iOS zooms into anything smaller */
-    #peers { flex-direction: row; overflow-x: auto; gap: 8px; padding-bottom: 2px; scrollbar-width: none; }
-    #peers::-webkit-scrollbar { display: none; }
-    .peer-card { min-width: 158px; }
-    .m { max-width: 88%; }
-  }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
-</style>
+<link rel="preload" href="ui/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="ui/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>(()=>{const q=matchMedia("(prefers-color-scheme: dark)"),set=()=>{let t=null;try{t=localStorage.getItem("swarm-theme")}catch{}document.documentElement.dataset.theme=t||(q.matches?"dark":"light")};set();q.addEventListener("change",set)})()</script>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/swarm-map.css">
+<link rel="stylesheet" href="ui/chat.css">
+<link rel="stylesheet" href="ui/explainer.css">
+<link rel="stylesheet" href="ui/room.css">
 </head>
-<body>
+<body class="app" data-view="chat" data-main="join">
 
-<header>
-  <div class="logo"><a href="./">AI<em>Swarm</em></a></div>
-  <span class="tagline">mesh inference</span>
-  <div class="spacer"></div>
-  <button id="room-badge" title="copy the join link">····</button>
+<a class="skip" href="#ask">Skip to the chat</a>
+
+<header class="top">
+  <a class="mark" href="./" aria-label="AI Swarm, home">AI<em>Swarm</em></a>
+  <button type="button" class="pill" id="room-pill" data-act="share" data-icon="qr" data-size="18" hidden title="Invite a device"><span class="num" id="room-code"></span><span class="sr">Invite a device to this room</span></button>
+  <button type="button" class="pill quiet" id="model-pill" data-tab="plan" hidden title="Model, window and plan"></button>
+  <span class="grow"></span>
+  <span class="status" id="status" role="status"><i aria-hidden="true"></i><span></span></span>
+  <button type="button" class="icon-btn" id="theme"></button>
+  <button type="button" class="icon-btn only-room" data-act="leave" data-icon="leave" aria-label="Leave the room" title="Leave the room"></button>
 </header>
 
-<!-- ============================ join ============================ -->
-<div id="join-screen">
-  <div class="kicker">START OR JOIN</div>
-  <h1>Many devices,<br><em>one model</em>.</h1>
-  <p class="blurb">Leave the code blank to open a new room. Open the link on a second device to see the point.</p>
-
-  <div class="join-row">
-    <input type="text" id="name" placeholder="name this device" autocomplete="off">
-    <input type="text" id="room" placeholder="code" maxlength="8" autocomplete="off">
-    <button class="primary" id="go">join →</button>
-  </div>
-  <div class="note" id="join-status"></div>
-
-  <div class="setup">
-    <div class="setup-k">what this room runs</div>
-    <div class="setup-row">
-      <select id="model"></select>
-      <select id="ctx" title="context window — costs KV memory on every device, and splits across them">
-        <option value="">context: model default</option>
-        <option value="1024">1024 tokens</option>
-        <option value="2048">2048 tokens</option>
-        <option value="4096">4096 tokens</option>
-      </select>
+<!-- ==================================================== joining -->
+<main id="join" class="join">
+  <div class="join-field on-blue">
+    <div class="join-pitch">
+      <h1>Many devices, one&nbsp;model</h1>
+      <p>Open a room, then open its link on your other devices. Each one holds some of the model's layers, and they answer together.</p>
     </div>
-    <div class="note" id="modelWhy"></div>
-    <div class="note" id="ctxWhy"></div>
-    <div class="note" id="deliveryWhy"></div>
-    <div id="ready-check"><span class="dot"></span><span id="ready-text">checking this device…</span></div>
+    <div class="join-dial" aria-hidden="true" inert><div id="join-ring"></div></div>
   </div>
-</div>
-
-<!-- ============================ room ============================ -->
-<div id="room-screen" class="hide">
-  <aside id="side">
-    <div id="side-room">
-      <div class="side-k">room code</div>
-      <div id="side-code" title="click to copy the join link">····</div>
-      <div class="side-hint" id="side-hint">click to copy the join link</div>
-      <button id="qr-toggle">show QR</button>
-      <div id="qr-wrap"></div>
-    </div>
-
-    <div class="side-k">devices <span id="ndev"></span></div>
-    <div id="peers"></div>
-
-    <div id="ctrl">
-      <div class="pledge-row">
-        <span>pledge</span>
-        <input type="range" id="pledge" min="150" max="4096" step="10" value="2048">
-        <span class="val" id="pledgeVal">2.0 GB</span>
+  <div class="join-side">
+    <form id="join-form" class="join-form" autocomplete="off">
+      <div class="join-row">
+        <div class="field"><label for="name">This device's name</label><input class="input" id="name" maxlength="40" spellcheck="false"></div>
+        <div class="field code-field"><label for="code">Room code</label><input class="input code" id="code" maxlength="8" spellcheck="false" autocapitalize="characters" placeholder="Empty for a new room" aria-describedby="join-status"></div>
       </div>
-      <button class="primary" id="start">start the swarm</button>
-      <button id="reset" class="hide">new conversation</button>
+      <label class="switch" id="open-row"><input type="checkbox" id="open" data-act="open"><span>Anyone who types the code can walk in<small>Otherwise you let them in one by one. The link always works.</small></span></label>
+      <div id="join-chip"></div>
+      <div id="join-lend"></div>
+      <button type="submit" class="btn primary block" id="go"><span>Open a new room</span></button>
+      <p id="join-status" class="small soft" role="status">Nothing to install, no account. What you type goes only to the devices in your room.</p>
+    </form>
+  </div>
+</main>
 
-      <details class="adv">
-        <summary>placement</summary>
-        <div>
-          <select id="strategy" title="placement strategy">
-            <option value="optimal">optimal — measured cost, solved</option>
-            <option value="memory">memory-weighted (exo)</option>
-            <option value="compute">compute-weighted</option>
-            <option value="even">even split</option>
-            <option value="solo">solo</option>
-          </select>
-          <div id="cmp-wrap"><table id="cmp"></table><div id="why"></div></div>
-          <button id="kill" class="danger hide">drop a device (test recovery)</button>
+<!-- ==================================================== the room -->
+<div id="work" class="work" hidden>
+  <main class="stage-area">
+    <div id="banner"></div>
+    <div id="panel" class="panel" hidden></div>
+    <div id="scroll" class="scroll" hidden tabindex="-1">
+      <div class="column">
+        <div id="empty" class="empty">
+          <h1>Ask the room something</h1>
+          <p>Everyone here sees the questions and the answers.</p>
+          <div class="tries">
+            <button type="button" data-act="try">Explain how a bicycle stays upright, with a sketch in text</button>
+            <button type="button" data-act="try">Write a Python script that finds duplicate files in a folder</button>
+            <button type="button" data-act="try">Compare four ways to learn a language in a table</button>
+            <button type="button" data-act="try" data-text="Summarise this and list the open questions:&#10;&#10;">Paste a long document and ask for a summary</button>
+          </div>
         </div>
-      </details>
-
-      <details class="adv">
-        <summary>answers</summary>
-        <div>
-          <select id="sampling" title="how the host picks each next token">
-            <option value="recommended">model card settings</option>
-            <option value="greedy">greedy — deterministic</option>
-          </select>
-          <div class="note" id="samplingWhy"></div>
-        </div>
-      </details>
+        <div id="turns" aria-label="Conversation"></div>
+      </div>
     </div>
+    <button type="button" id="jump" class="jump" data-icon="down" data-size="18" hidden><span>Latest</span></button>
+    <form id="composer" class="composer" hidden>
+      <div class="column">
+        <div class="ask-box" id="ask-box">
+          <ul class="files" id="files" aria-label="Documents going with your question" hidden></ul>
+          <label class="sr" for="ask">Your question</label>
+          <textarea id="ask" rows="1" placeholder="Ask the room something" enterkeyhint="send"></textarea>
+          <div class="ask-row">
+            <button type="button" class="round clip" id="attach" data-act="attach" data-icon="clip" aria-label="Add documents" title="Add documents"></button>
+            <input type="file" id="file-pick" multiple hidden>
+            <label class="think-toggle" id="think-wrap"><input type="checkbox" id="think" data-act="think"><span data-icon="bulb" data-size="17">Think first</span></label>
+            <div class="meter" id="meter"></div>
+            <button type="submit" class="round" id="send" data-icon="send" aria-label="Send" disabled></button>
+            <button type="button" class="round stop" id="stop" data-act="stop" data-icon="stop" data-size="24" aria-label="Stop answering" title="Stop (Esc)" hidden></button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </main>
 
-    <div id="cluster-bar"></div>
+  <aside id="side" class="side" aria-label="The room">
+    <div class="side-tabs" role="tablist" aria-label="About this room">
+      <button type="button" role="tab" id="tab-room" data-tab="room" aria-controls="p-room" aria-selected="true">Room</button>
+      <button type="button" role="tab" id="tab-plan" data-tab="plan" aria-controls="p-plan" aria-selected="false" tabindex="-1">Plan</button>
+      <button type="button" role="tab" id="tab-answers" data-tab="answers" aria-controls="p-answers" aria-selected="false" tabindex="-1">Answers</button>
+      <button type="button" role="tab" id="tab-how" data-tab="how" aria-controls="p-how" aria-selected="false" tabindex="-1">How it works</button>
+    </div>
+    <div class="side-scroll" id="side-scroll">
+      <div data-panel="room" id="p-room" role="tabpanel" aria-labelledby="tab-room">
+        <div id="map" class="map"></div>
+        <ul id="devs" class="devs"></ul>
+        <div id="mine" class="part"></div>
+        <div id="invite"></div>
+      </div>
+      <div data-panel="plan" id="p-plan" role="tabpanel" aria-labelledby="tab-plan" hidden><div id="plan"></div></div>
+      <div data-panel="answers" id="p-answers" role="tabpanel" aria-labelledby="tab-answers" hidden><div id="answers"></div></div>
+      <div data-panel="how" id="p-how" role="tabpanel" aria-labelledby="tab-how" hidden><div id="how"></div></div>
+    </div>
+    <div class="side-foot"><button type="button" class="mini" data-act="keys" data-icon="keyboard" data-size="17">Keyboard shortcuts</button></div>
   </aside>
-
-  <div id="chatpane">
-    <div id="chat-log"></div>
-
-    <div id="rec">
-      <div id="rec-head"><span id="rec-phase">recovering</span></div>
-      <div id="rec-msg"></div>
-      <div id="rec-bar"><i></i></div>
-    </div>
-
-    <div id="chat-body">
-      <div id="ai-empty">
-        <div class="big">Nobody is holding the model yet.</div>
-        <div>Invite a device with the code, then press <b>start the swarm</b>.</div>
-      </div>
-      <div id="load-card">
-        <div class="lc-k">LOADING <span id="lc-model"></span></div>
-        <div id="lc-rows"></div>
-        <div class="lc-note" id="lc-note"></div>
-      </div>
-      <div id="ai-output"></div>
-    </div>
-
-    <div id="ai-row" class="hide">
-      <input type="text" id="ask" placeholder="ask the swarm something" autocomplete="off">
-      <label id="think-wrap" class="think hide" title="Qwen3 reasons in a <think> block before it answers. Off, it answers straight away: faster, and less deliberate."><input type="checkbox" id="think" checked> think</label>
-      <button class="primary" id="send">send</button>
-      <button class="danger hide" id="stop" title="stop this answer; anyone in the room can">stop</button>
-    </div>
-  </div>
 </div>
 
-<div id="toasts"></div>
+<nav class="dock" aria-label="Parts of the room">
+  <button type="button" data-tab="chat" data-icon="chat" data-size="22" aria-current="true"><span>Chat</span></button>
+  <button type="button" data-tab="room" data-icon="ring" data-size="22" aria-current="false"><span>Room</span></button>
+  <button type="button" data-tab="plan" data-icon="plan" data-size="22" aria-current="false"><span>Plan</span></button>
+  <button type="button" data-tab="answers" data-icon="sliders" data-size="22" aria-current="false"><span>Answers</span></button>
+  <button type="button" data-tab="how" data-icon="book" data-size="22" aria-current="false"><span>How</span></button>
+</nav>
 
-<script type="module">
-import { Room, MODELS } from "./room/room.js";
-import { availableModels, capabilityGap } from "./models/registry.mjs";
-import { deliverableUnder, originLabel } from "./models/delivery.mjs";
-import { loadConfig } from "./room/config.js";
-import { renderStreaming } from "./room/markdown.js";
-import { svg as qrSvg } from "./room/qr.js";
-import { describeSampling } from "./room/sampling.js";
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<p id="said" class="sr" role="status" aria-live="polite"></p>
 
-const $ = (id) => document.getElementById(id);
-const show = (id, on = true) => $(id).classList.toggle("hide", !on);
-const MB = 2 ** 20;
-const fmtBytes = (b) => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + " GB" : (b / MB).toFixed(0) + " MB";
+<dialog id="dlg-share" class="dlg"><form method="dialog"><div class="dlg-head"><h2>Invite a device</h2><button class="icon-btn" data-icon="close" aria-label="Close"></button></div><div class="dlg-body"></div></form></dialog>
+<dialog id="dlg-new" class="dlg small-dlg"><form method="dialog"><h2>Start a new chat?</h2><p>This one is cleared on every device in the room.</p><div class="dlg-act"><button class="btn small">Cancel</button><button class="btn small" value="save">Save it, then clear</button><button class="btn small primary" value="clear">Clear it</button></div></form></dialog>
+<dialog id="dlg-leave" class="dlg small-dlg"><form method="dialog"><div class="dlg-body"></div><div class="dlg-act"><button class="btn small">Stay</button><button class="btn small primary" value="leave">Leave</button></div></form></dialog>
+<dialog id="dlg-keys" class="dlg small-dlg"><form method="dialog"><div class="dlg-head"><h2>Keyboard shortcuts</h2><button class="icon-btn" data-icon="close" aria-label="Close"></button></div>
+  <dl class="keys"><div><dt>Write a question</dt><dd><kbd>/</kbd></dd></div><div><dt>Send it</dt><dd><kbd>Enter</kbd></dd></div><div><dt>New line</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd></div><div><dt>Stop the answer</dt><dd><kbd>Esc</kbd></dd></div><div><dt>Thinking on or off</dt><dd><kbd>Alt</kbd> <kbd>T</kbd></dd></div><div><dt>New chat</dt><dd><kbd>Alt</kbd> <kbd>N</kbd></dd></div><div><dt>This list</dt><dd><kbd>?</kbd></dd></div></dl></form></dialog>
 
-// The log is a strip above the chat now rather than a card of its own: it is
-// diagnostics, and it should be readable without being the loudest thing on screen.
-const log = (s, cls = "") => {
-  const d = document.createElement("div");
-  if (cls) d.className = cls;
-  d.textContent = new Date().toLocaleTimeString().slice(0, 8) + "  " + s;
-  $("chat-log").prepend(d);
-  while ($("chat-log").children.length > 60) $("chat-log").lastChild.remove();
-};
-// Anything worth interrupting someone for gets a toast as well as a log line.
-const toast = (text) => {
-  const t = document.createElement("div");
-  t.className = "toast";
-  t.textContent = text;
-  $("toasts").appendChild(t);
-  setTimeout(() => t.remove(), 4200);
-};
-
-const hash = new URLSearchParams(location.hash.slice(1));
-$("room").value = (hash.get("r") || "").toUpperCase();
-$("name").value = localStorage.getItem("swarm-name") ||
-  (/Android/i.test(navigator.userAgent) ? "Android" :
-   /iPhone|iPad/i.test(navigator.userAgent) ? "iPhone" : "PC");
-
-// ---------------------------------------------------------------- model picker
-const STATUS_LABEL = { verified: "verified", experimental: "experimental", planned: "planned", unavailable: "unavailable" };
-let lastCaps = { webgpu: typeof navigator !== "undefined" && !!navigator.gpu };
-let deployCfg = null;
-
-function renderModelOptions(caps) {
-  const wanted = hash.get("model") || $("model").value || "smollm2-135m";
-  $("model").innerHTML = "";
-  for (const m of availableModels(caps)) {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    // Two independent reasons a model can be off. "unavailable" is about this
-    // device (no WebGPU, no shader-f16); "not on this deployment" is about where
-    // the weights would have to come from. The fixes are completely different.
-    const preempted = m.effectiveStatus === "planned" || m.effectiveStatus === "unavailable";
-    const deliver = deployCfg && !preempted ? deliverableUnder(m, deployCfg.delivery, deployCfg.models) : { ok: true };
-    opt.textContent = `${m.label} — ${deliver.ok ? STATUS_LABEL[m.effectiveStatus] : "not on this deployment"}`;
-    opt.disabled = !deliver.ok || preempted;
-    $("model").appendChild(opt);
-  }
-  const enabled = [...$("model").options].filter((o) => !o.disabled);
-  $("model").value = enabled.some((o) => o.value === wanted) ? wanted : (enabled[0]?.value || "");
-  updateModelWhy();
-  updateReadyCheck();
-}
-function updateModelWhy() {
-  const m = availableModels(lastCaps).find((x) => x.id === $("model").value);
-  if (!m) { $("modelWhy").textContent = ""; return; }
-  const preempted = m.effectiveStatus === "planned" || m.effectiveStatus === "unavailable";
-  const deliver = deployCfg && !preempted ? deliverableUnder(m, deployCfg.delivery, deployCfg.models) : { ok: true };
-  $("modelWhy").textContent =
-    !deliver.ok ? "Not on this deployment: " + deliver.why
-    : m.unavailableReason ? "Unavailable: " + m.unavailableReason
-    : m.blockedOn ? "Blocked on: " + m.blockedOn
-    : m.why || "";
-}
-// The context window is the most splittable resource in the room: the KV cache is
-// held per layer, so a device only pays for the layers it holds.
-function updateCtxWhy() {
-  const m = availableModels(lastCaps).find((x) => x.id === $("model").value);
-  const chosen = +$("ctx").value || m?.maxSeqDefault || 512;
-  if (!m || m.engineKind !== "dense-gguf") { $("ctxWhy").textContent = ""; return; }
-  const kvAllMB = (8192 * chosen * (m.id === "qwen3-4b" ? 36 : 28)) / 2 ** 20;
-  $("ctxWhy").textContent =
-    `${chosen} tokens → ~${kvAllMB.toFixed(0)} MB of KV cache total, ` +
-    `~${(kvAllMB / 2).toFixed(0)} MB per device on a 2-way split.`;
-}
-function updateDeliveryWhy(resolved) {
-  if (!deployCfg) { $("deliveryWhy").textContent = ""; return; }
-  if (resolved) {
-    $("deliveryWhy").textContent = `Weights: ${originLabel(resolved.origin)}`;
-    return;
-  }
-  const planned = deployCfg.delivery === "auto"
-    ? "this host if it carries a mirror, else the Hugging Face CDN"
-    : originLabel(deployCfg.delivery);
-  $("deliveryWhy").textContent = `Weights: ${planned}.`;
-}
-
-// The useful half of probe.html, folded into the join screen: a visitor should not
-// have to find a separate diagnostics page to learn their browser cannot take part.
-function updateReadyCheck() {
-  const m = availableModels(lastCaps).find((x) => x.id === $("model").value);
-  const dot = $("ready-check").firstElementChild;
-  if (!m) return;
-  const gap = capabilityGap(m, lastCaps);
-  dot.className = "dot " + (gap ? "bad" : lastCaps.shaderF16 === undefined ? "" : "ok");
-  $("ready-text").textContent = gap
-    ? `This device cannot run ${m.label} — ${gap}. It can still watch the room.`
-    : lastCaps.shaderF16 === undefined ? "checking this device…"
-    : `This device can run ${m.label}.`;
-}
-
-if (hash.get("ctx")) $("ctx").value = hash.get("ctx");
-renderModelOptions(lastCaps);
-updateCtxWhy();
-loadConfig().then((cfg) => {
-  deployCfg = cfg;
-  renderModelOptions(lastCaps);
-  updateDeliveryWhy(null);
-  if (cfg.warning) log(cfg.warning, "bad");
-  if (cfg.iceWarning) log(cfg.iceWarning, "warn");
-}).catch(() => {});
-$("model").onchange = () => { updateModelWhy(); updateCtxWhy(); updateReadyCheck(); };
-$("ctx").onchange = updateCtxWhy;
-if (navigator.gpu) {
-  navigator.gpu.requestAdapter().then((a) => {
-    lastCaps = { webgpu: !!a, shaderF16: a ? a.features.has("shader-f16") : false };
-    renderModelOptions(lastCaps);
-  }).catch(() => { lastCaps = { webgpu: false, shaderF16: false }; renderModelOptions(lastCaps); });
-} else {
-  lastCaps = { webgpu: false, shaderF16: false };
-  renderModelOptions(lastCaps);
-}
-
-// ---------------------------------------------------------------- state
-let room = null, myRange = null, answerEl = null, answerMd = "", predicted = null;
-const rangeOf = new Map();
-const droppedIds = new Set();
-const loadPct = new Map();          // peer id -> % , for the load card
-let joinUrl = "";
-
-$("pledge").oninput = () => {
-  const mb = +$("pledge").value;
-  $("pledgeVal").textContent = mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb + " MB";
-};
-$("pledge").onchange = () => {
-  if (!room) return;
-  room.setPledge(+$("pledge").value * MB);
-  log("pledge now " + $("pledgeVal").textContent);
-  refreshCompare();
-};
-
-function renderDevices() {
-  if (!room) return;
-  const peers = room.peers;
-  $("ndev").textContent = `· ${peers.length + 1}`;
-  const me = { id: room.id, name: ($("name").value || "this device"), ready: true, self: true,
-               meta: room.myProfile ? { msPerLayer: room.myProfile.msPerLayer, budgetBytes: room.pledgeBytes } : null };
-  $("peers").innerHTML = [me, ...peers].map((p) => {
-    const r = p.self ? myRange : rangeOf.get(p.id);
-    const out = droppedIds.has(p.id);
-    const ms = p.meta?.msPerLayer;
-    const cannot = p.meta?.canRun === false;
-    const dot = out ? "out" : cannot ? "warn" : p.self ? "me" : p.ready ? "ok" : "";
-    return `<div class="peer-card ${p.self ? "self" : ""} ${out ? "out" : ""}">
-      <div class="peer-name"><span class="dot ${dot}"></span><span class="nm">${p.name}${p.self ? " (you)" : ""}</span></div>
-      <div class="peer-stats">
-        ${ms ? `<span>${ms.toFixed(1)} ms/layer</span>` : ""}
-        ${p.meta?.budgetBytes ? `<span>${fmtBytes(p.meta.budgetBytes)}</span>` : ""}
-        ${p.self || p.rtt == null ? "" : `<span>${p.rtt} ms</span>`}
-        ${cannot ? `<span class="out">cannot run this model</span>`
-          : out ? `<span class="out">stood down</span>`
-          : r ? `<b>layers ${r[0]}–${r[1] - 1}</b>` : ""}
-      </div>
-    </div>`;
-  }).join("");
-}
-
-function refreshCompare() {
-  if (!room) return;
-  const rows = room.compare();
-  if (!rows) return;
-  const best = rows.find((r) => r.feasible);
-  $("cmp").innerHTML =
-    `<tr><th>strategy</th><th>dev</th><th>tok/s</th><th>per token</th></tr>` +
-    rows.map((r) => {
-      if (!r.feasible) return `<tr class="dead"><td>${r.strategy}</td><td>—</td><td colspan="2">does not fit</td></tr>`;
-      return `<tr class="${r === best ? "win" : ""}"><td>${r.strategy}</td><td>${r.devices}</td>` +
-             `<td>${r.tokensPerSec.toFixed(2)}</td><td>${r.totalMs.toFixed(0)} ms</td></tr>`;
-    }).join("");
-  const opt = rows.find((r) => r.strategy === "optimal");
-  const mem = rows.find((r) => r.strategy === "memory");
-  if (opt?.feasible) {
-    predicted = opt.tokensPerSec;
-    const gain = mem?.feasible ? ` · ${(mem.totalMs / opt.totalMs).toFixed(2)}× vs memory-weighted` : "";
-    $("why").innerHTML = `<div style="margin-bottom:6px">predicted${gain}</div><ul>` +
-      opt.plan.why.map((w) => `<li>${w}</li>`).join("") + "</ul>";
-  }
-  updateClusterBar();
-}
-
-function updateClusterBar() {
-  if (!room) return;
-  const n = (room.chain?.length || 0) + 1;
-  const bits = [`<b>${room.peers.length + 1}</b> device${room.peers.length ? "s" : ""} in the room`];
-  if (room.spec) bits.push(`<b>${room.spec.layers}</b> layers · hidden <b>${room.spec.hidden}</b> · ctx <b>${room.spec.maxSeq}</b>`);
-  if (room.wireEnc) bits.push(`wire <b>${room.wireEnc}</b>`);
-  if (myRange) bits.push(`holding <b>${myRange[1] - myRange[0]}</b> layers`);
-  $("cluster-bar").innerHTML = bits.join("<br>");
-}
-
-// ---------------------------------------------------------------- chat
-function bubble(kind, who, text = "") {
-  $("ai-output").classList.add("on");
-  $("ai-empty").classList.add("hide");
-  const d = document.createElement("div");
-  d.className = "m " + kind;
-  d.innerHTML = `<div class="who"></div><div class="bubble"></div>`;
-  d.children[0].textContent = who;
-  d.children[1].textContent = text;
-  $("ai-output").appendChild(d);
-  $("chat-body").scrollTop = $("chat-body").scrollHeight;
-  return d;
-}
-// System notices (context full, cut short, a device leaving) are their own bubble
-// kind rather than a fake answer from the model — they are the room talking, and
-// reading them as model output is how "the model said something odd" starts.
-const sysBubble = (text) => bubble("sys", "swarm", text);
-
-// Model output is Markdown whether or not anyone asked for it. room/markdown.js
-// escapes everything before emitting a tag, which matters here: in a shared room
-// the person reading an answer is not necessarily the person who wrote the prompt.
-function paintAnswer() {
-  if (!answerEl) return;
-  const b = answerEl.children[1];
-  // Qwen3 reasons inside a <think> block before it answers. Show it, but visibly
-  // set apart — it is the model working, not the answer. The closing tag may not
-  // have arrived yet mid-stream, which is why the tail group is optional.
-  const m = /^([\s\S]*?)<think>([\s\S]*?)(?:<\/think>([\s\S]*))?$/.exec(answerMd);
-  b.innerHTML = m
-    ? renderStreaming(m[1]) + `<span class="think">${renderStreaming(m[2])}</span>` + renderStreaming(m[3] || "")
-    : renderStreaming(answerMd);
-  $("chat-body").scrollTop = $("chat-body").scrollHeight;
-}
-
-// ---------------------------------------------------------------- load card
-function renderLoadCard() {
-  if (!room) return;
-  const rows = [];
-  const mine = { id: room.id, name: ($("name").value || "this device") + " (you)", range: myRange, pct: loadPct.get(room.id) ?? 0 };
-  rows.push(mine);
-  for (const p of room.peers) {
-    if (!rangeOf.has(p.id) && !loadPct.has(p.id)) continue;
-    rows.push({ id: p.id, name: p.name, range: rangeOf.get(p.id), pct: loadPct.get(p.id) ?? 0 });
-  }
-  $("lc-rows").innerHTML = rows.map((r) => `
-    <div class="lc-row ${r.pct >= 100 ? "done" : ""}">
-      <div class="n">${r.name}<small>${r.range ? `layers ${r.range[0]}–${r.range[1] - 1}` : "waiting"}</small></div>
-      <div class="bar"><div class="fill" style="width:${r.pct}%"></div></div>
-      <div class="pct">${r.pct >= 100 ? "✓" : r.pct + "%"}</div>
-    </div>`).join("");
-}
-function showLoadCard(on) {
-  $("load-card").classList.toggle("on", on);
-  $("ai-empty").classList.toggle("hide", on || $("ai-output").classList.contains("on"));
-}
-
-// ---------------------------------------------------------------- join
-async function join() {
-  const code = ($("room").value || "").toUpperCase().replace(/[^A-Z0-9]/g, "") ||
-    Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
-  const name = $("name").value.trim() || "device";
-  const model = $("model").value || "smollm2-135m";
-  const maxSeq = +$("ctx").value || null;
-  localStorage.setItem("swarm-name", name);
-  $("go").disabled = true;
-  $("join-status").textContent = "connecting…";
-  $("join-status").className = "note";
-
-  room = new Room({ code, name, model, maxSeq });
-  // Module scope hides `room` from the console otherwise; a support report or a
-  // recovery-correctness check needs to read room.history/room.stats live.
-  window.__room = room;
-  // #seed=N fixes the sampling seed, so a demo or a bug report can be replayed.
-  if (hash.get("seed") != null && hash.get("seed") !== "") room.setSeed(hash.get("seed"));
-  room.setSampling($("sampling").value);
-
-  room.on("delivery", (d) => {
-    updateDeliveryWhy(d);
-    log(`weights from ${d.label}${d.probed ? ` (${d.probed.why}, ${d.probed.ms} ms)` : ""}`, "ok");
-  });
-  room.on("cannot-run", ({ why }) => {
-    log("this device cannot run this model: " + why, "warn");
-    toast("this device can't run this model");
-  });
-  room.on("roster", () => { renderDevices(); refreshCompare(); });
-  room.on("peer-left", (id, why) => {
-    rangeOf.delete(id); droppedIds.delete(id); loadPct.delete(id);
-    log("device left: " + why, "warn"); renderDevices(); refreshCompare();
-  });
-
-  room.on("profiling", () => { log("measuring this device…"); });
-  room.on("profiled", (p) => {
-    $("pledge").value = Math.round(p.budgetBytes / MB);
-    $("pledge").oninput();
-    log(`measured: ${p.msPerLayer.toFixed(2)} ms/layer in ${p.probeMs.toFixed(0)} ms`, "ok");
-    renderDevices(); refreshCompare();
-  });
-  room.on("pressure", (s) => log("thermal pressure: " + s, s === "nominal" ? "" : "warn"));
-  room.on("calibrated", ({ before, after, drift }) => {
-    log(`calibrated on real layers: ${before.toFixed(1)} → ${after.toFixed(1)} ms/layer (${drift.toFixed(2)}×)`,
-        Math.abs(drift - 1) < 0.5 ? "ok" : "warn");
-    renderDevices(); refreshCompare();
-  });
-  room.on("recalibrated", ({ drift }) => {
-    log(`this device is ${drift > 1 ? drift.toFixed(1) + "× SLOWER" : (1 / drift).toFixed(1) + "× faster"} than it measured at join`, "warn");
-  });
-
-  room.on("planned", (p) => {
-    droppedIds.clear();
-    for (const id of p.dropped) droppedIds.add(id);
-    log(`plan (${p.strategy}, ${p.solveMs.toFixed(1)} ms): ${p.chain.length} device(s), ` +
-        `${p.predicted.tokensPerSec.toFixed(2)} tok/s predicted`, "ok");
-    refreshCompare();
-  });
-  room.on("handoff", (id, name) => { log(`${name} is the better host — handing over`, "warn"); toast(name + " will host"); });
-  room.on("became-host", () => log("elected host by the planner", "ok"));
-  room.on("stand-by", (why) => { log("standing down: " + why, "warn"); toast("not in this plan"); });
-  room.on("worker-failed", (id, why) => {
-    const nm = room.peers.find((p) => p.id === id)?.name || id;
-    log(`${nm} could not load its layers: ${why}`, "bad");
-    toast(nm + " dropped out");
-  });
-
-  room.on("plan", (plan) => {
-    for (const p of plan) { if (p.self) myRange = p.range; else rangeOf.set(p.id, p.range); }
-    $("lc-model").textContent = MODELS[room.model].label;
-    $("lc-note").textContent = "Each device pulls only the layers it was dealt, not the whole model.";
-    showLoadCard(true); renderLoadCard(); renderDevices(); updateClusterBar();
-  });
-  room.on("loading", ({ range, pct }) => {
-    myRange = range;
-    loadPct.set(room.id, pct);
-    // Also set here, not only in the "plan" handler: that event is emitted by
-    // _deal(), which only the host runs, so a worker would otherwise show a load
-    // card with a blank header and no explanation of what it is downloading.
-    $("lc-model").textContent = MODELS[room.model].label;
-    if (!$("lc-note").textContent) $("lc-note").textContent = "Each device pulls only the layers it was dealt, not the whole model.";
-    $("start").disabled = true;
-    $("start").textContent = room.isHost ? "swarm running" : "holding layers";
-    showLoadCard(true); renderLoadCard();
-  });
-  room.on("progress", (from, pct) => { loadPct.set(from, pct); renderLoadCard(); });
-  room.on("loaded", ({ range, mb, cache }) => {
-    loadPct.set(room.id, 100);
-    let how = `${mb.toFixed(1)} MB`;
-    if (cache && (cache.hits || cache.misses)) {
-      const cachedMB = cache.bytesFromCache / MB;
-      how += cache.hits && !cache.misses ? " — all from cache, no download"
-           : cache.hits ? ` — ${cachedMB.toFixed(0)} MB from cache, ${cache.misses} shard(s) downloaded`
-           : `${cache.storeFailed ? " (cache full — will re-download next time)" : ", cached for next time"}`;
-    }
-    log(`loaded layers ${range[0]}–${range[1] - 1} (${how})`, "ok");
-    renderLoadCard(); renderDevices(); updateClusterBar();
-  });
-  room.on("worker-ready", (id, range) => { rangeOf.set(id, range); loadPct.set(id, 100); renderLoadCard(); renderDevices(); });
-  room.on("waiting-for-workers", (n) => { $("lc-note").textContent = `Waiting for ${n} device${n > 1 ? "s" : ""} to finish. Slow connections are fine — this waits on silence, not the clock.`; });
-  room.on("kept-range", (r) => log(`kept layers ${r[0]}–${r[1] - 1} — no re-download`, "ok"));
-
-  room.on("ready", () => {
-    showLoadCard(false);
-    $("ai-output").classList.add("on");
-    $("ai-empty").classList.add("hide");
-    show("ai-row", true); show("reset", true);
-    show("kill", room.isHost && room.chain.length > 0);
-    // The think toggle only means something for a model that reasons before answering.
-    show("think-wrap", !!room.descriptor?.thinking);
-    updateSamplingWhy();
-    log("swarm online", "ok");
-    toast("swarm online");
-    updateClusterBar();
-    $("ask").focus();
-  });
-
-  room.on("gen-start", (text, by) => {
-    show("stop", true);                 // every screen can stop the answer, not only the asker's
-    bubble("user", by === "you" ? "you" : by, text);
-    answerMd = "";
-    answerEl = bubble("bot", MODELS[room.model].label, "");
-    answerEl.classList.add("cursor");
-  });
-  room.on("token", (piece) => {
-    if (!answerEl) { answerMd = ""; answerEl = bubble("bot", "swarm", ""); answerEl.classList.add("cursor"); }
-    answerMd += piece;
-    paintAnswer();
-  });
-  room.on("gen-done", (s) => {
-    show("stop", false);
-    answerEl?.classList.remove("cursor");
-    if (answerEl) {
-      const st = document.createElement("div");
-      st.className = "stats";
-      st.textContent = `${s.tokens} tokens · ${s.tps ?? "—"} tok/s` +
-        (s.stopped === "stopped" ? " · stopped" : "") +
-        (s.prefill?.tokens ? ` · prompt ${s.prefill.tokens} tok in ${s.prefill.ms} ms` : "") +
-        (s.medianHopMs ? ` · median lap ${s.medianHopMs} ms` : " · solo") +
-        (s.context ? ` · context ${s.context.used}/${s.context.limit}` : "") +
-        (predicted && s.tps ? ` · predicted ${predicted.toFixed(2)}` : "");
-      if (s.sampling) st.title = `${s.sampling.settings} · seed ${s.sampling.seed}` + (s.sampling.think ? " · thinking" : "");
-      answerEl.appendChild(st);
-    }
-    answerEl = null; answerMd = "";
-    log(`${s.tokens} tokens in ${s.ms} ms — ${s.tps} tok/s` +
-        (s.prefill?.tokens ? `, prompt ${s.prefill.tokens} tok in ${s.prefill.ms} ms, decode ${s.decodeTps ?? "—"} tok/s` : "") +
-        (s.medianHopMs ? `, median lap ${s.medianHopMs} ms` : "") +
-        (s.sampling ? `, ${s.sampling.settings}, seed ${s.sampling.seed}` : "") +
-        (s.stopped === "stopped" ? " — stopped" : ""), "ok");
-    $("chat-body").scrollTop = $("chat-body").scrollHeight;
-  });
-
-  room.on("context-full", ({ used, limit, turns, roomLeft }) => {
-    sysBubble(`Not enough context left to answer — ${used} of ${limit} positions used across ` +
-      `${turns} turn${turns === 1 ? "" : "s"}, leaving ${Math.max(0, roomLeft ?? 0)} for a reply. ` +
-      `Press "new conversation", or start a room with a larger context.`);
-    log(`context full: ${used}/${limit}`, "warn");
-  });
-  room.on("cut-short", ({ why, tokens, cap }) => {
-    sysBubble(why === "context"
-      ? `Answer cut short after ${tokens} tokens — the context window ran out.`
-      : `Answer cut short after ${tokens} tokens — this model's ${cap}-token generation cap. There is still context left.`);
-    log(`cut short at ${tokens}: ${why}`, "warn");
-  });
-  room.on("context-changed", ({ from, to }) => log(`context window ${from ?? "default"} → ${to} (host's choice)`, "warn"));
-  room.on("reset", () => { $("ai-output").innerHTML = ""; log("conversation reset"); updateSamplingWhy(); });
-
-  // ---- recovery
-  const recBar = () => $("rec-bar").firstElementChild;
-  const rec = (phase, msg, pct, bad = false) => {
-    $("rec").classList.add("on");
-    $("rec").classList.toggle("bad", bad);
-    $("rec-phase").textContent = phase;
-    $("rec-msg").textContent = msg;
-    recBar().style.width = pct + "%";
-  };
-  room.on("chain-broken", (id) => {
-    const nm = room.peers.find((p) => p.id === id)?.name || id;
-    log(`${nm} left the chain mid-answer`, "bad");
-    toast(nm + " left mid-answer");
-    sysBubble("A device left the chain mid-answer. Recovering…");
-  });
-  room.on("dropping", (id, nm) => log(`asking ${nm} to leave — this is the real failure path`, "warn"));
-  room.on("asked-to-leave", () => rec("dropped", "This device was dropped from the room. Reload to rejoin.", 100, true));
-  room.on("host-lost", () => rec("cannot continue",
-    "The host left. The conversation, the tokenizer and the LM head lived there, so this room cannot heal itself. Someone must start a new one.", 100, true));
-  room.on("recovering", ({ why, tokens }) =>
-    rec("re-planning", `A device left mid-answer (${why}). Re-planning over what remains and rebuilding ${tokens} tokens of state.`, 8));
-  room.on("replaying", ({ total }) => rec("replaying", `Re-running ${total} tokens so the new layer holder has a real cache.`, 25));
-  room.on("replay-progress", ({ done, total }) => rec(`replaying ${done}/${total}`, $("rec-msg").textContent, 25 + (done / total) * 70));
-  room.on("recovered", ({ ms, devices, tokens }) => {
-    rec("done", `Recovered in ${(ms / 1000).toFixed(1)} s across ${devices} device${devices > 1 ? "s" : ""}, ${tokens} tokens rebuilt. The answer continues where it stopped.`, 100);
-    log(`recovered in ${(ms / 1000).toFixed(1)}s — answer continues`, "ok");
-    toast(`recovered in ${(ms / 1000).toFixed(1)}s`);
-    setTimeout(() => $("rec").classList.remove("on"), 6500);
-  });
-  room.on("recover-failed", (why) => rec("failed", "Could not recover: " + why, 100, true));
-  room.on("host-suboptimal", () => log("a faster device is now available to host — will re-plan after this answer", "warn"));
-  room.on("error", (e) => { log("error: " + e, "bad"); $("join-status").textContent = e; $("join-status").className = "note err"; });
-
-  try {
-    const { room: code2 } = await room.join({ pledgeBytes: +$("pledge").value * MB });
-    const hashOut = "r=" + code2 + (model === "smollm2-135m" ? "" : "&model=" + model) + (maxSeq ? "&ctx=" + maxSeq : "");
-    location.hash = hashOut;
-    joinUrl = location.origin + location.pathname + "#" + hashOut;
-
-    $("side-code").textContent = code2;
-    $("room-badge").textContent = code2;
-    $("room-badge").style.display = "inline-block";
-    show("join-screen", false);
-    show("room-screen", true);
-    log("joined room " + code2, "ok");
-    renderDevices(); updateClusterBar();
-  } catch (e) {
-    log("join failed: " + e.message, "bad");
-    $("join-status").textContent = "could not join: " + e.message;
-    $("join-status").className = "note err";
-    $("go").disabled = false;
-  }
-}
-
-// ---------------------------------------------------------------- controls
-const copyJoin = async () => {
-  try { await navigator.clipboard.writeText(joinUrl); toast("join link copied"); }
-  catch { toast(joinUrl); }
-};
-$("side-code").onclick = copyJoin;
-$("room-badge").onclick = copyJoin;
-$("qr-toggle").onclick = () => {
-  const wrap = $("qr-wrap");
-  const on = !wrap.classList.contains("on");
-  wrap.classList.toggle("on", on);
-  $("qr-toggle").textContent = on ? "hide QR" : "show QR";
-  // Rendered locally by room/qr.js — the join link never goes to a QR service.
-  if (on && !wrap.innerHTML) {
-    try { wrap.innerHTML = qrSvg(joinUrl, { scale: 4, margin: 2, dark: "#16171c", light: "#fbfaf5" }); }
-    catch (e) { wrap.textContent = "could not draw a QR for this link"; }
-  }
-};
-
-$("go").onclick = join;
-$("strategy").onchange = refreshCompare;
-$("start").onclick = async () => {
-  $("start").disabled = true;
-  try { await room.start({ strategy: $("strategy").value }); }
-  catch (e) { log("start failed: " + e.message, "bad"); $("start").disabled = false; }
-};
-$("reset").onclick = () => room.resetConversation();
-$("kill").onclick = () => {
-  const nm = room.dropWorker();
-  if (!nm) log("no worker to drop — the room is running solo", "warn");
-};
-const send = () => {
-  const t = $("ask").value.trim();
-  if (!t || !room) return;
-  $("ask").value = "";
-  room.generate(t, null, { think: $("think").checked });
-};
-$("send").onclick = send;
-$("stop").onclick = () => room?.stop();
-// What the next answer will be decoded with. Sampling is the host's to decide --
-// it is the device that picks each token -- so a worker's choice only matters if
-// it ever becomes host; the think toggle travels with each question instead.
-function updateSamplingWhy() {
-  if (!room) return;
-  if (!room.isHost && room.hostId) {
-    // This device's own seed and settings are not the ones in use; the host's are,
-    // and each answer's stats line carries them (hover it).
-    $("samplingWhy").textContent = "The host picks each token with its own settings; hover an answer's stats to see them.";
-    return;
-  }
-  const settings = describeSampling(room.samplingFor($("think").checked));
-  $("samplingWhy").textContent = `${settings} · seed ${room.seed}`;
-}
-$("sampling").onchange = () => { room?.setSampling($("sampling").value); updateSamplingWhy(); };
-$("think").onchange = () => { if (room) room.think = $("think").checked; updateSamplingWhy(); };
-$("ask").onkeydown = (e) => { if (e.key === "Enter") send(); };
-$("room").onkeydown = (e) => { if (e.key === "Enter") join(); };
-$("name").onkeydown = (e) => { if (e.key === "Enter") join(); };
-
-// Following a join link should not also require pressing a button.
-if ($("room").value) join();
-</script>
+<noscript><p class="noscript">The room runs in your browser, so it needs JavaScript.</p></noscript>
+<script type="module" src="ui/room-page.js"></script>
 </body>
 </html>
