@@ -16,6 +16,7 @@ import {
 } from "../engine/gpu-adapter.mjs";
 import { createEngine, EngineNotAvailableError } from "../engine/factory.mjs";
 import { MODELS, STATUS, ORIGIN, availableModels, getModel, sourcesFor } from "../models/registry.mjs";
+import { loadManifest, shapeOf } from "../engine/manifest.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,8 +43,16 @@ console.log("\nmodel registry");
   ok("smollm2-135m is verified", MODELS["smollm2-135m"].status === STATUS.VERIFIED);
   ok("qwen3-0.6b is verified (exact token-ID match vs an independent reference, Phase B)",
      MODELS["qwen3-0.6b"].status === STATUS.VERIFIED);
-  ok("qwen3.8-27b is planned", MODELS["qwen3.8-27b"].status === STATUS.PLANNED);
-  ok("qwen3.8-27b names its blocker rather than a fake ETA", /qwen35\.js/.test(MODELS["qwen3.8-27b"].blockedOn));
+  // Every GGUF model ships a manifest, and a manifest describes one exact file: if it
+  // and the registry's pinned file ever disagree, offsets would point at the wrong bytes.
+  for (const m of Object.values(MODELS).filter((x) => x.provenance)) {
+    const man = await loadManifest(m.id);
+    ok(`${m.id}: the manifest describes the pinned file`,
+       man.file.bytes === m.provenance.bytes && man.file.sha256 === m.provenance.sha256);
+    const s = shapeOf(man);
+    ok(`${m.id}: the engine kind matches what the file contains`,
+       m.engineKind === (s.family === "dense" ? "dense-gguf" : "hybrid-gguf"), s.family);
+  }
   ok("every descriptor declares an engineKind", Object.values(MODELS).every((m) => m.engineKind));
   ok("getModel throws on an unknown id rather than returning undefined", (() => {
     try { getModel("not-a-real-model"); return false; } catch { return true; }
@@ -56,9 +65,11 @@ console.log("\nmodel registry");
   const smol = noGpu.find((m) => m.id === "smollm2-135m");
   ok("the CPU model stays usable on a device with no WebGPU", smol.effectiveStatus === STATUS.VERIFIED);
 
+  // None of the kernels use 16-bit shader arithmetic, so a chip without it (many phones,
+  // older integrated graphics) is a full member of the room.
   const noF16 = availableModels({ webgpu: true, shaderF16: false });
-  ok("a WebGPU device lacking shader-f16 still sees Qwen3 0.6B as unavailable",
-     noF16.find((m) => m.id === "qwen3-0.6b").effectiveStatus === "unavailable");
+  ok("a WebGPU device without shader-f16 can run every GPU model",
+     noF16.every((m) => m.effectiveStatus !== "unavailable"));
 
   // Phase D: a reasoning model needs more generation headroom than SmolLM2's demo
   // default, or its own <think> block gets cut off mid-thought (observed live).
@@ -225,11 +236,8 @@ console.log("\nprobeHeader + modelSpecFromGGUF (against the real tiny Q8_0 fixtu
 // ---------------------------------------------------------------- factory dispatch
 console.log("\nengine factory dispatch");
 {
-  await throws("the hybrid Qwen 3.8 engine names why it cannot run, not just \"unsupported\"",
-    () => createEngine(getModel("qwen3.8-27b"), {}),
-    /not vendored yet/);
-  const err = await (async () => { try { await createEngine(getModel("qwen3.8-27b"), {}); } catch (e) { return e; } })();
-  ok("that failure is a typed EngineNotAvailableError, not a generic throw",
+  const err = await (async () => { try { await createEngine({ id: "x", label: "x", engineKind: "made-up-kind" }, {}); } catch (e) { return e; } })();
+  ok("a model without an engine is a typed EngineNotAvailableError, not a generic throw",
      err instanceof EngineNotAvailableError);
 
   await throws("an unknown engine kind is rejected rather than silently doing nothing",

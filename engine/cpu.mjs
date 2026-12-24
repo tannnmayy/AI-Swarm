@@ -340,6 +340,27 @@ export class CpuEngine {
   }
 }
 
+// The rest of the engine contract (engine/factory.mjs). Every row this engine keeps is
+// addressed by position and never changes once written, so taking tokens back or
+// returning to a saved point needs no copy of anything: the next run simply starts at
+// an earlier position and overwrites what followed.
+Object.assign(CpuEngine.prototype, {
+  runPrompt(src, pos) { return src instanceof Float32Array ? this.runHiddenBatch(src, pos) : this.embedRunBatch(src, pos); },
+  runVerify(src, pos) { return this.runPrompt(src, pos); },
+  undoTo() {},
+  topFromHidden(x) { return this.headFromHidden(x); },
+  mark(slot) { (this.marks ||= new Map()).set(slot, true); },
+  rewind(slot) { if (!this.marks?.has(slot)) throw new Error(`no saved point ${slot} on this device`); },
+  forget(slot) { this.marks?.delete(slot); },
+  fillDrafts() {}, setHidden() {}, noteNext() {},
+});
+Object.defineProperties(CpuEngine.prototype, {
+  kind: { get: () => "cpu" },
+  hidden: { get() { return this.cfg.hiddenSize; } },
+  promptWidth: { get: () => 16 }, promptTile: { get: () => 1 }, verifyWidth: { get: () => 16 },
+  maxDrafts: { get: () => 7 }, canDraft: { get: () => false },
+});
+
 export function argmax(a) {
   let best = 0;
   for (let i = 1; i < a.length; i++) if (a[i] > a[best]) best = i;

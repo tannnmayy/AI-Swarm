@@ -1,22 +1,25 @@
 // EngineFactory: the one place room/room.js asks for an engine. It never imports
-// CpuEngine or GpuEngineAdapter directly -- see blueprint section 5.4.
+// an engine class directly -- see blueprint section 5.4.
 //
 //   Room runtime
-//       | simple, stable async engine contract
+//       | one engine contract, whatever the model
 //       v
-//   createEngine ── cpu-smollm ──► CpuEngine          (engine/cpu.mjs)
+//   createEngine ── cpu-smollm ───► CpuEngine          (engine/cpu.mjs)
 //       |
-//       ├────────── dense-gguf ──► GpuEngineAdapter    (engine/gpu-adapter.mjs)
-//       |                              └─► upstream DenseEngine
+//       ├────────── dense-gguf ───► GpuEngineAdapter   (engine/gpu-adapter.mjs)
+//       |                               └─► upstream DenseEngine       Qwen3
 //       |
-//       └────────── qwen35-gguf ─► not vendored yet — throws a clear, typed error
+//       └────────── hybrid-gguf ──► HybridEngine       (engine/hybrid.mjs)
+//                                       └─► upstream Qwen35Engine      Qwen3.5, 3.6
 //
-// Every engine kind returns an object satisfying the same four-call contract:
-// embedRun(tokenId, pos), runHidden(x, pos), headFromHidden(x), reset() — plus
-// layerCount, bytesLoaded, maxSeq and cache the room reads for progress/UI.
+// Every engine kind answers embedRun(tokenId, pos), runHidden(x, pos),
+// headFromHidden(x) and reset(), plus layerCount, bytesLoaded, maxSeq and hidden.
+// The GPU kinds add runs of positions, guesses and saved points (runPrompt,
+// runVerify / undoTo, mark / rewind); room/chain.js uses them when they are there.
 
 import { CpuEngine } from "./cpu.mjs";
 import { GpuEngineAdapter } from "./gpu-adapter.mjs";
+import { HybridEngine } from "./hybrid.mjs";
 
 export class EngineNotAvailableError extends Error {
   constructor(descriptor, reason) {
@@ -26,23 +29,15 @@ export class EngineNotAvailableError extends Error {
   }
 }
 
-// opts: { layerRange, hasEmbed, hasHead, maxSeq, onProgress, device?, caps? }
+// opts: { layerRange, hasEmbed, hasHead, maxSeq, onProgress, signal, kv, exact, experts, device?, caps? }
 export async function createEngine(descriptor, opts = {}) {
   switch (descriptor.engineKind) {
     case "cpu-smollm":
       return CpuEngine.load(descriptor.dir, opts);
-
     case "dense-gguf":
       return GpuEngineAdapter.load(descriptor, opts);
-
-    case "qwen35-gguf":
-      // Deliberately not a generic "unsupported model" message: the reason is
-      // architectural (see UPSTREAM.md), not a missing URL, and the blueprint is
-      // explicit that this must not be presented as "coming soon by config change".
-      throw new EngineNotAvailableError(descriptor,
-        "the Qwen 3.8 hybrid engine (engine/upstream/qwen35.js + wgsl/qwen35.js) is not vendored yet, " +
-        "and the scheduler only models uniform dense layers. This is Phase 7/8 work, not a loader bug.");
-
+    case "hybrid-gguf":
+      return HybridEngine.load(descriptor, opts);
     default:
       throw new EngineNotAvailableError(descriptor, `unknown engine kind "${descriptor.engineKind}"`);
   }

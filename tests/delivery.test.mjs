@@ -56,6 +56,8 @@ const notFound = () => ({ status: 404, ok: false, arrayBuffer: async () => bodyO
 
 const GGUF_MODEL = MODELS["qwen3-0.6b"];
 const CPU_MODEL = MODELS["smollm2-135m"];
+// A model that is announced but has nowhere to be fetched from yet.
+const ROADMAP_ENTRY = { id: "roadmap", label: "Roadmap entry", engineKind: "hybrid-gguf", sources: null };
 
 // ---------------------------------------------------------------- the probe
 console.log("\nprobe: what counts as a working origin");
@@ -170,12 +172,12 @@ console.log("\nresolution: forced");
   ok("deliverableUnder is permissive under auto, where a probe still has to run",
      deliverableUnder(CPU_MODEL, PREFERENCE.AUTO).ok);
   ok("a roadmap entry with no sources is never deliverable",
-     !deliverableUnder(MODELS["qwen3.8-27b"], PREFERENCE.AUTO).ok);
+     !deliverableUnder(ROADMAP_ENTRY, PREFERENCE.AUTO).ok);
 }
 {
   clearDeliveryCache();
   await throws("a model with no sources at all is refused rather than fetched",
-    () => resolveDelivery(MODELS["qwen3.8-27b"], { fetchImpl: stubFetch([]), cache: false }),
+    () => resolveDelivery(ROADMAP_ENTRY, { fetchImpl: stubFetch([]), cache: false }),
     /cannot be delivered/);
 }
 
@@ -251,11 +253,15 @@ console.log("\nregistry: the two origins have to be the same file");
        up.model.includes(`/resolve/${p.revision}/`), up.model);
     ok(`${id}: the upstream URL names the file its provenance records`,
        up.model.endsWith("/" + p.file), up.model);
-    ok(`${id}: config.json and tokenizer.json come from the base repo, not the GGUF repo`,
-       up.config.includes(`/${p.baseRepo}/`) && up.tokenizer.includes(`/${p.baseRepo}/`),
-       `${up.config} / ${up.tokenizer}`);
-    ok(`${id}: the base repo URLs are pinned too`,
-       up.config.includes(`/resolve/${p.baseRevision}/`) && up.tokenizer.includes(`/resolve/${p.baseRevision}/`));
+    // Qwen3's GGUF repos leave the tokenizer to the base repo; Qwen3.5's files carry
+    // their own, so for those there is no second repo to pin.
+    if (p.baseRepo) {
+      ok(`${id}: config.json and tokenizer.json come from the base repo, not the GGUF repo`,
+         up.config.includes(`/${p.baseRepo}/`) && up.tokenizer.includes(`/${p.baseRepo}/`),
+         `${up.config} / ${up.tokenizer}`);
+      ok(`${id}: the base repo URLs are pinned too`,
+         up.config.includes(`/resolve/${p.baseRevision}/`) && up.tokenizer.includes(`/resolve/${p.baseRevision}/`));
+    }
     // `main` is a mutable ref. Two devices in one room may resolve to different
     // origins, and if one of them followed a moving ref they could load different
     // tokenizers — mismatched token IDs on the wire, with nothing raising an error.
@@ -268,14 +274,14 @@ console.log("\nregistry: the two origins have to be the same file");
 
     const mir = sourcesFor(m, ORIGIN.MIRROR);
     ok(`${id}: the mirror is a same-origin path under /models/`,
-       mir.model.startsWith("/models/") && mir.model.endsWith("/" + p.file), mir.model);
+       mir.model.startsWith("/models/") && mir.model.endsWith("/" + (p.mirrorFile || p.file)), mir.model);
   }
 
   ok("the CPU model declares a mirror and nothing else",
      deliveryOrigins(CPU_MODEL).join() === ORIGIN.MIRROR);
   ok("the mirror-only model says why it is mirror-only", !!CPU_MODEL.mirrorOnlyReason);
   ok("every GGUF model prefers the mirror and falls back to upstream",
-     ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"].every(
+     Object.keys(MODELS).filter((id) => MODELS[id].provenance).every(
        (id) => deliveryOrigins(MODELS[id]).join() === `${ORIGIN.MIRROR},${ORIGIN.UPSTREAM}`));
   ok("origins have human labels for the UI",
      originLabel(ORIGIN.UPSTREAM) === "Hugging Face CDN" && originLabel(ORIGIN.MIRROR) === "this host");
