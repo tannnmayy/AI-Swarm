@@ -6,8 +6,8 @@ The deployed system is two pieces, and only one of them is a server.
   static site                          signalling service
   ───────────                          ──────────────────
   index.html, room.html                one small always-on process
-  room/ engine/ scheduler/ models/     brokers WebRTC introductions
-  ~0.4 MB, any static host             no disk, no database, no state
+  ui/ room/ engine/ scheduler/         introduces devices to each other
+  1.9 MB, any static host              no disk, no database, no state
 
                     weights
                     ───────
@@ -68,6 +68,9 @@ Check it:
 curl https://ai-swarm-signal.<subdomain>.workers.dev/healthz
 ```
 
+`npm test` in the same folder runs the Worker on your own computer, in Cloudflare's runtime, and walks several devices
+through it: joining, knocking, being let in, leaving and coming back.
+
 **2. Build the site against that Worker**
 
 ```bash
@@ -95,7 +98,7 @@ npx wrangler secret put SIGNAL_ALLOW_ORIGIN     # paste: https://ai-swarm.pages.
 ```
 
 This stops another site using your Worker as free infrastructure. It is **not**
-authentication — the room code still is the only thing gating a room. Note that
+authentication: that is the room's own business (see *Who gets into a room* below). Note that
 setting it also blocks a local page from using the deployed Worker, so add
 `http://localhost:8442` to the comma-separated list if you want to keep testing
 that way.
@@ -175,7 +178,7 @@ browser still reaches it as `wss://`.
 |---|---|---|
 | `PORT` | `8080` | listen port |
 | `HOST` | `0.0.0.0` | bind address |
-| `SIGNAL_ALLOW_ORIGIN` | unset | comma-separated origin allowlist. Unset means any page may connect, which is what a local checkout and a `#signal=` override both need. Set it in a real deployment so another site cannot use this as free infrastructure. It is **not** authentication — the room code still is. |
+| `SIGNAL_ALLOW_ORIGIN` | unset | comma-separated origin allowlist. Unset means any page may connect, which is what a local checkout and a `#signal=` override both need. Set it in a real deployment so another site cannot use this as free infrastructure. It is **not** authentication: see *Who gets into a room*. |
 
 Health check:
 
@@ -189,12 +192,28 @@ anyone who curled it.
 
 ## 3. What a visitor's browser then does
 
-1. Loads ~0.4 MB of HTML and modules from the CDN.
+1. Loads the page and, once someone joins, the room's modules: a few hundred kilobytes.
 2. Reads `swarm-config.json` and opens a websocket to the signalling service.
-3. Resolves where weights come from (below) and range-fetches a 16 MiB GGUF header.
-4. Range-fetches only the layers the scheduler dealt this device.
+3. Reads the model's manifest, a file of 20 to 50 KB that says where every layer is. Only the device that runs the
+   conversation also fetches the tokenizer, about 10 MB.
+4. Fetches only the layers it was given, in pieces of 16 MB that the browser keeps for the next time.
 
 Weight bytes never pass through your infrastructure.
+
+### Who gets into a room
+
+The first device in owns the room. Its link ends in `#room=CODE&k=KEY`. Browsers do not send what follows the `#` to any
+server, so the signalling service only ever sees a digest of the key and can tell that two devices have the same one.
+
+- With the link, a device walks in.
+- With the six-character code alone it knocks, and the owner lets it in or turns it away. The owner can also leave the
+  door open.
+- If the owner leaves, the device that has been there longest takes over, and gives the room back if the owner returns
+  within ten minutes.
+
+Once two devices are connected, each proves to the other that it holds the key and sees the same encryption keys at both
+ends of the connection. A signalling service that tried to sit in the middle could not produce that proof, and the
+connection is closed.
 
 ---
 
@@ -280,16 +299,16 @@ A venue with bad wifi should not have every device pulling gigabytes from the
 internet.
 
 ```bash
-npm run build:lan -- --models qwen3-0.6b
+npm run build:lan -- --models qwen3.5-4b
 ```
 
-Bundles `models/qwen3-0.6b/` into `dist/` and writes `delivery: "mirror"` plus the
+Bundles `models/qwen3.5-4b/` into `dist/` and writes `delivery: "mirror"` plus the
 list of what it actually carries. That list matters: the registry declares a mirror
 path for every model in the ladder because it describes the project rather than one
 deployment of it, so without it a bundle carrying one model would still offer the
 other three and 404 on whichever one somebody picked.
 
-The whole ladder is 6.7 GB; one rung is usually what you want. `--delivery auto` on
+All the models together are 17 GB, and 38 with the 35B; one is usually what you want. `--delivery auto` on
 a bundled build gives you the mirror when it is there and Hugging Face when it is
 not.
 
@@ -309,21 +328,16 @@ halves live apart and neither of them is that file.
 
 Do these in order. Each one fails differently, and the difference is the diagnosis.
 
-1. **Open the site on device A.** The join card should say
-   `Weights: Hugging Face CDN` and name your Worker under `Signalling:`. If it says
-   `same origin`, the build did not get `--signal`.
-2. **Press Join on A.** The log should say `joined room XXXX`. If the room code
-   never appears, signalling is unreachable — check `SIGNAL_ALLOW_ORIGIN` first,
-   since a mismatch there fails exactly this way.
-3. **Open the same link with `#r=XXXX` on device B and Join.** Both devices should
-   list each other with an RTT. No RTT means the WebRTC connection never came up:
-   this is the TURN case, and the fix is step 5 above, not anything in the room.
-4. **Lower the pledge on both** until the model no longer fits on one device, then
-   press *Start the swarm* on either. A real split is the point; leave the pledge
-   high and the planner will correctly decide one device is enough.
-5. **Ask something.** The answer should stream onto both screens at once.
+1. **Open the room page on device A and press *Open a new room*.** If it says it could not join, the signalling service
+   is unreachable. Check `SIGNAL_ALLOW_ORIGIN` first: a mismatch there fails exactly this way.
+2. **Scan the code with device B.** Each should list the other with its distance in milliseconds. A device that stays
+   without one never got a direct connection: this is the TURN case, and the fix is step 5 above.
+3. **Lower what each device lends** until the model no longer fits on one of them, then press *Start the room*. With the
+   sliders left high the planner will rightly decide that one device is enough.
+4. **Ask something.** The answer should appear on both screens at once.
+5. **Close device B's page in the middle of an answer.** The room should say who left, move the layers and finish.
 
-Measured on the deployed topology (static site and signalling on separate origins,
+Measured on the deployed topology in September 2026, with the first version (static site and signalling on separate origins,
 weights from huggingface.co, two browser contexts sharing one GPU): Qwen3 0.6B split
 14+14 layers, worker pulled **191.4 MB** and host **412.8 MB** — each device
 downloads only its own share, not the whole 610 MB — then **144 tokens at 5.44
@@ -352,16 +366,10 @@ because they only appear once weights come from a CDN:
   two devices behind symmetric NATs on different networks will not. Step 5 above
   fixes this; without it, "two separate networks" is a coin flip that depends on
   both routers.
-- **Every device in the chain runs the model.** There is no arrangement where a
-  device merely relays, so a phone whose browser has no WebGPU cannot take part in
-  a Qwen3 room — it will say so rather than break the room, but it cannot help. For
-  a first live test, use two devices you know have WebGPU.
-- **The `<think>` block is not suppressed yet.** Qwen3 reasons before it answers,
-  and in the run above that was about 110 of the 144 tokens. Correct, and slow to
-  watch.
-- **The room code is the only access control.** Four characters from a 32-symbol
-  alphabet. Anyone who has it can join a room and read the conversation.
-  `SIGNAL_ALLOW_ORIGIN` restricts which *pages* may connect, not which people.
+- **A device without a usable graphics chip can chat but holds no layers.** For a first live test, use two devices that
+  the join page says can hold some.
+- **People in a room can read the conversation.** Whoever has the link, or is let in, is part of it. Send the link the
+  way you would send a key.
 - **`smollm2-135m` cannot be served from a CDN build.** Its per-layer f16 shards are
   built locally by `tools/fetch-model.mjs` and published nowhere upstream, so a
   build without `models/` genuinely cannot offer it. The model picker says so and

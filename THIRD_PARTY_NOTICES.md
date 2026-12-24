@@ -1,25 +1,18 @@
 # Third-party notices
 
-This project includes source code from the projects below. Their licence terms are
-reproduced here as those licences require.
+This project includes work from the projects below. Their licence terms are reproduced as those licences ask.
 
 ---
 
-## SwarmLLM
+## Pooled (formerly SwarmLLM)
 
-Two separate things in this repository come from
-<https://github.com/Nehanth/swarmllm>:
+From <https://github.com/Nehanth/pooled>, by Nehanth Narendrula:
 
-- **The engine.** Files under `engine/upstream/` are imported, pinned to commit
-  `1c9763fcd7eb9c42865cd5937dceba678fe9d9a5`, and used unmodified. Each carries a
-  header naming its origin.
-- **The interface design.** `index.html` and `room.html` adapt SwarmLLM's landing
-  and room pages — the palette, the type scale, the component shapes, the ambient
-  node-mesh canvas, the join-screen/room-screen split, the sidebar-plus-chat
-  layout, peer cards, the per-device load card, chat bubbles and toasts. Both files
-  carry a header saying so. The copy and the numbers are this project's own, and
-  the code underneath them drives this project's own `Room`, scheduler and
-  delivery resolver rather than SwarmLLM's.
+- **The engine.** Every file under `engine/upstream/`, from commit `ea43f0d61b529695cce636f6f38bf06e063cb00a`, used
+  unmodified apart from a header naming its origin.
+- **The interface design.** `index.html` and `room.html` began as adaptations of its landing and room pages.
+- **Techniques** described in [UPSTREAM.md](UPSTREAM.md), written anew here. `native/experts.mjs` and parts of
+  `native/env.mjs` and `engine/offload.mjs` follow its native room device closely, and say so.
 
 ```
 MIT License
@@ -45,12 +38,31 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Runtime dependencies
+
+## Fonts
+
+`ui/fonts/` holds latin subsets of three fonts, each under the SIL Open Font License 1.1. The licence text and the
+copyright lines are in [`ui/fonts/OFL.txt`](ui/fonts/OFL.txt).
+
+| Font | By |
+|---|---|
+| Inter | The Inter Project Authors |
+| JetBrains Mono | The JetBrains Mono Project Authors |
+| Space Grotesk | The Space Grotesk Project Authors |
+
+## Packages
+
+Installed from npm, not included in this repository.
 
 | Package | Licence | Used for |
 |---|---|---|
-| `ws` | MIT | WebSocket signalling, host side only |
-| `pptxgenjs` | MIT | deck generation, build tooling only |
+| `ws` | MIT | introductions between devices |
+| `pptxgenjs` | MIT | building the slide deck |
+| `webgpu` (Dawn) | MIT, with Dawn under BSD-3-Clause | the graphics chip without a browser, in `native/` |
+| `node-datachannel` | MPL 2.0 | connections without a browser, in `native/` |
 
-Model weights and tokenizers are downloaded from their publishers at runtime under
-their own licences and are not redistributed in this repository.
+## Models
+
+Weights and tokenizers are downloaded from their publishers when a room starts and are not part of this repository. The
+Qwen models are published by Alibaba Cloud under the Apache 2.0 licence, SmolLM2 by Hugging Face under the same licence.
+The GGUF files of Qwen3.5 and 3.6 are bartowski's conversions.
