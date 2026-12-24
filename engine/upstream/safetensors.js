@@ -1,6 +1,6 @@
-// Imported from SwarmLLM — https://github.com/Nehanth/swarmllm
+// Imported from Pooled (formerly SwarmLLM) — https://github.com/Nehanth/pooled
 // Copyright (c) 2026 Nehanth Narendrula. MIT License; see THIRD_PARTY_NOTICES.md.
-// Upstream commit 1c9763fcd7eb9c42865cd5937dceba678fe9d9a5. Functionally unmodified; this header is the only addition.
+// Upstream commit ea43f0d61b529695cce636f6f38bf06e063cb00a. Functionally unmodified; this header is the only addition.
 
 // safetensors parsing and HTTP range-fetching of a layer shard (SmolLM demo path).
 import { WGSL } from "./wgsl/base.js";
@@ -30,8 +30,6 @@ export function tensorF32(t) {
   }
   throw new Error("unsupported dtype " + t.dtype);
 }
-
-// ---------- tokenizer (byte-level BPE, same as ref.js) ----------
 
 export function shardTensorNames(cfg, [lo, hi], hasEmbed, hasHead) {
   const names = [];
@@ -102,8 +100,6 @@ export async function fetchModelShard(url, names, onProgress = () => {}) {
   return out;
 }
 
-// ---------- WGSL ----------
-
 export function weightsFromSafetensors(tensors, { lo, hi, hasEmbed, hasHead }) {
   const f32 = (name) => ({ kind: "f32", data: tensorF32(tensors[name]) });
   const layers = [];
@@ -126,5 +122,3 @@ export function weightsFromSafetensors(tensors, { lo, hi, hasEmbed, hasHead }) {
   if (hasHead) out.finalNorm = f32("model.norm.weight");
   return out;
 }
-
-// ---------- engine ----------

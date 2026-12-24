@@ -1,8 +1,8 @@
-// Imported from SwarmLLM — https://github.com/Nehanth/swarmllm
+// Imported from Pooled (formerly SwarmLLM) — https://github.com/Nehanth/pooled
 // Copyright (c) 2026 Nehanth Narendrula. MIT License; see THIRD_PARTY_NOTICES.md.
-// Upstream commit 1c9763fcd7eb9c42865cd5937dceba678fe9d9a5. Functionally unmodified; this header is the only addition.
+// Upstream commit ea43f0d61b529695cce636f6f38bf06e063cb00a. Functionally unmodified; this header is the only addition.
 
-// SwarmLLM engine: public entry point. The implementation lives in focused
+// Pooled engine: public entry point. The implementation lives in focused
 // modules; this file re-exports them so `import { ... } from "./engine.js"`
 // keeps working for the room page, tests and benchmarks. See docs/kernels.md.
 export { WGSL } from "./wgsl/base.js";
