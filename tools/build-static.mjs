@@ -12,8 +12,8 @@
 // is fetched by range from huggingface.co at run time rather than shipped.
 //
 // The file list is not hand-maintained. It is walked from the HTML entry points
-// through the ES module graph, because a missed module is a deployment that 404s on
-// a device that is not the one it was built on. Anything the graph reaches is copied;
+// through the ES module graph, stylesheets and the files they name, because a missed
+// module is a deployment that 404s on a device that is not the one it was built on. Anything the graph reaches is copied;
 // anything it does not is left behind, which is how tests/, tools/ and the multi-GB
 // models/ directory stay out of the CDN build without a deny list to keep in sync.
 
@@ -64,7 +64,10 @@ const EXTRA = [
   "README.md",                 // index.html links to it
   "THIRD_PARTY_NOTICES.md",    // vendored code is attributed in the deployed build too
   "LICENSE",
+  "engine/upstream/LICENSE",
 ];
+// Fetched by name at run time (engine/manifest.mjs): what each model's file contains.
+const EXTRA_DIRS = ["models/manifests"];
 
 // ---------------------------------------------------------------- module graph
 // Deliberately a scanner, not a parser. Every import in this codebase is a static
@@ -86,6 +89,16 @@ function specifiersIn(source) {
   return out;
 }
 
+// Stylesheets, scripts, images and fonts, named by a page or by a stylesheet.
+const HTML_REF = /<(?:link|script|img|source)\b[^>]*?\s(?:href|src)=["']([^"'#?]+)[^"']*["']/g;
+const CSS_REF = /@import\s+(?:url\()?["']?([^"')]+)|url\(\s*["']?([^"')#?]+)/g;
+function assetsIn(rel, source) {
+  const out = [];
+  if (rel.endsWith(".html")) for (const m of source.matchAll(HTML_REF)) out.push(m[1]);
+  if (/\.(css|html)$/.test(rel)) for (const m of source.matchAll(CSS_REF)) out.push(m[1] || m[2]);
+  return out.filter((s) => s && !/^(data:|blob:|https?:|\/\/|mailto:)/.test(s));
+}
+
 const seen = new Set();
 const problems = [];
 
@@ -102,8 +115,18 @@ async function walk(relPath) {
     problems.push(`missing file referenced by the module graph: ${rel}`);
     return;
   }
-  if (!/\.(m?js|html)$/.test(rel)) return;
+  if (!/\.(m?js|html|css)$/.test(rel)) return;
 
+  for (const ref of assetsIn(rel, source)) {
+    if (/\.html$/.test(ref)) continue;                             // a link to a page, not a part of this one
+    await walk(ref.startsWith("/") ? ref.slice(1) : posix.join(posix.dirname(rel), ref));
+  }
+  if (rel.endsWith(".css")) return;
+  // An import this file cannot read is a file the site would miss, found out by whoever
+  // opens it. The one on purpose is the stand-in room, which has no place in a real site.
+  for (const m of source.matchAll(/\bimport\(\s*(?!["'\s])([^)\n]*)/g)) {
+    if (!/^(\/\/|\*)/.test(source.slice(source.lastIndexOf("\n", m.index) + 1).trimStart()) && !m[1].includes('"./mock"') && !rel.startsWith("engine/upstream/")) problems.push(`${rel} imports a name put together at run time: import(${m[1].trim()}). Write it out, so that the file is part of the build`);
+  }
   for (const { spec, dynamic } of specifiersIn(source)) {
     if (/^(https?:)?\/\//.test(spec)) continue;                    // absolute URL, fetched at run time
     if (!spec.startsWith(".") && !spec.startsWith("/")) {
@@ -157,6 +180,7 @@ console.log(`\n  building ${WITH_MODELS ? "LAN/offline" : "CDN"} static site -> 
 
 for (const html of ENTRY_HTML) await walk(html);
 for (const extra of EXTRA) seen.add(extra);
+for (const dir of EXTRA_DIRS) for (const f of await readdir(join(ROOT, dir))) seen.add(posix.join(dir, f));
 
 if (problems.length) {
   console.error("  the module graph will not load in a browser:\n");

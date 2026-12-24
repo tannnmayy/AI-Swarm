@@ -25,6 +25,7 @@ export const MIME = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
   ".md": "text/markdown; charset=utf-8",
   ".gguf": "application/octet-stream",
   ".safetensors": "application/octet-stream",
@@ -70,18 +71,11 @@ export function createStaticHandler(root, {
   // Development default: never cache. A stale kernel or a stale module costs an
   // hour of confusion, and on a LAN the re-fetch is free.
   //
-  // Weights are the exception and always have been: a GGUF is content-addressed by
-  // (url, byte range) in the browser's Cache API (engine/gpu-adapter.mjs), it is
-  // pinned to a commit, and it is measured in gigabytes. Telling the browser not to
-  // cache it would make every reload a fresh multi-GB download.
-  //
-  // "under models/" is NOT the rule, though it is the obvious one to reach for:
-  // models/registry.mjs and models/delivery.mjs live there and are source code. A
-  // year-long immutable cache on those is the stale-module failure this policy
-  // exists to avoid, and it is not hypothetical — it happened during this file's
-  // own testing, with a browser cheerfully running a build-old module against a
-  // fresh page.
-  cacheControl = (rel) => (/^models\//.test(rel) && !/\.(m?js)$/.test(rel)
+  // GGUF weights are not cached either, which looks like a mistake for a file measured
+  // in gigabytes and is the opposite of one. The page keeps the pieces it needs in its
+  // own storage (engine/source.mjs), so the browser's HTTP cache would only hold a
+  // second copy of the same bytes. The small CPU model's shards still rely on it.
+  cacheControl = (rel) => (/^models\/smollm2/.test(rel)
     ? "public, max-age=31536000, immutable"
     : "no-store, no-cache, must-revalidate"),
   onMiss = null,
@@ -122,7 +116,7 @@ export function createStaticHandler(root, {
         "content-length": range.end - range.start + 1,
       });
       if (req.method === "HEAD") return res.end(), true;
-      createReadStream(p.abs, { start: range.start, end: range.end }).pipe(res);
+      createReadStream(p.abs, { start: range.start, end: range.end, highWaterMark: 1 << 20 }).on("error", () => res.destroy()).pipe(res);
       return true;
     }
 

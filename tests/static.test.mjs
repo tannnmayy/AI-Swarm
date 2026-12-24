@@ -85,5 +85,17 @@ console.log("\nmime types");
   ok(".wasm has its own type", MIME[".wasm"] === "application/wasm");
 }
 
+// The site as it would be deployed: everything a room needs is in it, and nothing else.
+{
+  const { spawnSync } = await import("node:child_process"), { mkdtemp, rm, readdir } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), { join } = await import("node:path"), { fileURLToPath } = await import("node:url");
+  const out = await mkdtemp(join(tmpdir(), "aiswarm-dist-")), root = fileURLToPath(new URL("..", import.meta.url));
+  const r = spawnSync(process.execPath, ["tools/build-static.mjs", "--out", out, "--signal", "wss://signal.test/signal"], { cwd: root, encoding: "utf8" });
+  const files = new Set((await readdir(out, { recursive: true })).map((f) => f.split("\\").join("/")));
+  ok("the static build succeeds", r.status === 0, (r.stderr || "").slice(0, 300));
+  ok("the room, its engine and its planner are in it", ["index.html", "room.html", "room/room.js", "room/chain.js", "engine/hybrid.mjs", "engine/upstream/qwen35.js", "engine/awake.mjs", "scheduler/spill.js", "ui/attach.js", "ui/fonts/inter-latin.woff2", "models/manifests/qwen3.5-4b.json", "swarm-config.json"].filter((f) => !files.has(f)).join() === "");
+  ok("the stand-in room, the tests and the terminal client are not", ![...files].some((f) => /mock|^tests\/|^native\/|^tools\/(?!tokenizer)|node_modules|\.gguf$/.test(f)), [...files].filter((f) => /mock|^tests\/|^native\/|^tools\//.test(f)).join());
+  await rm(out, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

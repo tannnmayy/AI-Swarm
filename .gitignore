@@ -3,6 +3,7 @@ node_modules/
 models/*
 !models/registry.mjs
 !models/delivery.mjs
+!models/manifests/
 .DS_Store
 
 # build artefacts
