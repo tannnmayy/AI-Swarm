@@ -1,598 +1,156 @@
 <!doctype html>
 <!--
-  Landing page.
+  Landing page and explainer.
 
-  The visual design — palette, type scale, component shapes, the ambient node-mesh
-  canvas and the replay panel — is adapted from SwarmLLM's landing page
-  (https://github.com/Nehanth/swarmllm, MIT), the same project engine/upstream/ is
-  imported from. See THIRD_PARTY_NOTICES.md and UPSTREAM.md.
+  The visual identity (the paper-and-ink palette with one blue, the type pairing, the
+  dotted ground, the drifting mesh behind the hero) is adapted from the landing page of
+  Pooled, formerly SwarmLLM (https://github.com/Nehanth/pooled, MIT), the project
+  engine/upstream/ is imported from. See THIRD_PARTY_NOTICES.md and UPSTREAM.md.
 
-  The copy is not adapted. Every number on this page is one this repository's own
-  tests or recorded runs produced — see README.md's status table for where each
-  comes from.
+  The words, the ring, the stage and the figures are this project's own. Sizes on this
+  page come from the published model files (models/manifests/); speeds are from this
+  project's own runs and say so where they stand.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <title>AI Swarm · many devices, one model</title>
-<meta name="description" content="Run one AI model across every device in the room. Each holds a slice; together they run the whole thing. Nothing to install.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --paper: #f5f4ee;
-    --paper-2: #fbfaf5;
-    --ink: #16171c;
-    --faint: #c4c0b1;
-    --muted: #8b877a;
-    --line: #e1ded2;
-    --accent: #2b4eff;
-    --sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body {
-    background: var(--paper); color: var(--ink);
-    font-family: var(--sans); -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
-  }
-  ::selection { background: var(--accent); color: #fff; }
-
-  #stage { position: fixed; inset: 0; z-index: 0; }
-  #mesh { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; pointer-events: none; }
-
-  nav {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 40;
-    display: flex; align-items: center;
-    padding: 22px max(28px, 4vw);
-    transition: all .3s;
-  }
-  nav.scrolled {
-    padding: 14px max(28px, 4vw);
-    background: color-mix(in srgb, var(--paper) 80%, transparent);
-    backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--line);
-  }
-  .wordmark { font-weight: 700; font-size: 20px; letter-spacing: -.02em; color: inherit; text-decoration: none; }
-  .wordmark em { font-style: normal; color: var(--accent); }
-  .spacer { flex: 1; }
-  .navlink { font-family: var(--mono); font-size: 12px; color: var(--muted); text-decoration: none; margin-right: 26px; transition: color .2s; background: none; border: 0; cursor: pointer; }
-  .navlink:hover { color: var(--ink); }
-  .gh { display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 12px; color: var(--muted); text-decoration: none; margin-right: 22px; transition: color .2s; }
-  .gh:hover { color: var(--ink); }
-  .gh svg { display: block; }
-
-  .cta {
-    display: inline-flex; align-items: center; gap: 10px;
-    font-family: var(--mono); font-size: 14px; font-weight: 500;
-    padding: 15px 28px; border-radius: 100px;
-    background: var(--ink); color: var(--paper);
-    text-decoration: none; border: none; cursor: pointer;
-    transition: all .3s cubic-bezier(.2,.8,.2,1);
-  }
-  .cta:hover { background: var(--accent); transform: translateY(-2px); box-shadow: 0 10px 34px rgba(43,78,255,.35); }
-  .cta .arrow { transition: transform .3s; }
-  .cta:hover .arrow { transform: translateX(4px); }
-  .cta.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-  .cta.ghost:hover { border-color: var(--ink); background: transparent; color: var(--ink); box-shadow: none; }
-  nav .cta { padding: 10px 20px; font-size: 12px; }
-
-  /* hero */
-  #hero { position: relative; z-index: 1; height: 100svh; pointer-events: none; }
-  .copy { position: absolute; left: max(28px, 5vw); top: 50%; transform: translateY(-50%); max-width: 800px; }
-  .copy a, .copy .joinline { pointer-events: auto; }
-  .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: .22em; color: var(--muted); margin-bottom: 26px; }
-  h1 { font-size: clamp(42px, 5.4vw, 78px); line-height: 1; font-weight: 700; letter-spacing: -.04em; margin-bottom: 26px; }
-  h1 .dim { color: var(--faint); }
-  h1 .acc { color: var(--accent); }
-  .sub { font-size: 17px; color: var(--muted); max-width: 40ch; margin-bottom: 34px; line-height: 1.6; }
-  .sub b { color: var(--ink); font-weight: 500; }
-
-  .joinline { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .joinline input {
-    font-family: var(--mono); font-size: 14px; letter-spacing: .3em; text-transform: uppercase;
-    width: 150px; padding: 14px 18px; border-radius: 100px;
-    border: 1px solid var(--line); background: var(--paper-2); color: var(--ink);
-  }
-  .joinline input::placeholder { letter-spacing: normal; text-transform: none; font-family: var(--sans); color: var(--faint); }
-  .joinline input:focus { outline: none; border-color: var(--accent); }
-
-  #strip {
-    position: absolute; bottom: 0; left: 0; right: 0;
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    padding: 20px max(28px, 4vw);
-    font-family: var(--mono); font-size: 11px; color: var(--muted);
-  }
-  #strip .sep { color: var(--faint); margin: 0 8px; }
-
-  /* replay panel */
-  #demo {
-    height: 440px; display: flex; flex-direction: column;
-    background: var(--paper-2); border: 1px solid var(--line); border-radius: 20px;
-    overflow: hidden; box-shadow: 0 2px 6px rgba(20,21,26,.04), 0 24px 70px rgba(20,21,26,.09);
-  }
-  .demo-bar {
-    display: flex; align-items: center; gap: 12px; padding: 13px 18px;
-    border-bottom: 1px solid var(--line);
-    background: color-mix(in srgb, var(--paper-2) 60%, var(--paper)); flex: none;
-  }
-  .wdots { display: inline-flex; gap: 6px; }
-  .wdots i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
-  .wdots i:first-child { background: var(--faint); }
-  .demo-title { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; color: var(--muted); }
-  #demo-live {
-    margin-left: auto; display: inline-flex; align-items: center; gap: 7px;
-    font-family: var(--mono); font-size: 10px; letter-spacing: .16em;
-    color: var(--accent); background: none; border: none; padding: 0; cursor: default;
-  }
-  #demo-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: blink 1.6s infinite; }
-  #demo-live.again { cursor: pointer; color: var(--muted); }
-  #demo-live.again::before { animation: none; background: var(--faint); }
-  #demo-live.again:hover { color: var(--ink); }
-  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
-  #demo-lines { flex: 1; overflow: hidden; padding: 18px 22px; font-family: var(--mono); font-size: 12.5px; line-height: 2; }
-  #demo-lines .dl { color: var(--muted); animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }
-  #demo-lines .dl b { color: var(--ink); font-weight: 500; }
-  #demo-lines .dl .hl { color: var(--accent); }
-  .dprog { display: inline-block; vertical-align: middle; width: 90px; height: 4px; margin-left: 10px; background: var(--line); border-radius: 2px; overflow: hidden; }
-  .dprog > span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; animation: dfill 1.3s cubic-bezier(.2,.8,.2,1) forwards; }
-  @keyframes dfill { to { width: 100%; } }
-  #demo-lines .da {
-    margin-top: 14px; background: #eceffe; border: 1px solid #d9defb; border-radius: 14px;
-    padding: 13px 16px; color: var(--ink); font-size: 13.5px; line-height: 1.7;
-    animation: rise .5s both;
-  }
-  #demo-lines .da b { color: var(--accent); font-weight: 500; }
-  @media (max-width: 860px) { #demo { height: 420px; } #demo-lines { font-size: 11px; padding: 14px 16px; } }
-
-  /* editorial */
-  main { position: relative; z-index: 2; background: var(--paper); border-top: 1px solid var(--line); }
-  section { max-width: 1080px; margin: 0 auto; padding: 120px max(28px, 4vw) 80px; }
-  .sec-kicker { font-family: var(--mono); font-size: 11px; letter-spacing: .22em; color: var(--accent); margin-bottom: 22px; }
-  h2 { font-size: clamp(32px, 4vw, 56px); font-weight: 700; letter-spacing: -.03em; line-height: 1.04; }
-  .lede { font-size: 18px; color: var(--muted); max-width: 58ch; margin-top: 26px; line-height: 1.7; }
-  .lede b { color: var(--ink); font-weight: 500; }
-
-  .how-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 64px; align-items: start; margin-top: 64px; }
-  .how-left { position: sticky; top: 100px; }
-  .hs { display: flex; gap: 20px; align-items: flex-start; padding: 26px 0; border-bottom: 1px solid var(--line); }
-  .hs:first-child { padding-top: 6px; }
-  .hs-n {
-    font-family: var(--mono); font-size: 11px; color: var(--accent);
-    width: 32px; height: 32px; border: 1px solid var(--accent); border-radius: 50%;
-    display: flex; align-items: center; justify-content: center; flex: none; margin-top: 2px;
-  }
-  .hs h3 { font-size: 20px; font-weight: 500; letter-spacing: -.01em; margin-bottom: 7px; }
-  .hs p { font-size: 14.5px; color: var(--muted); line-height: 1.65; }
-  .hs-note { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 24px; }
-
-  /* measured numbers */
-  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px; margin-top: 56px; background: var(--line); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
-  .fact { background: var(--paper-2); padding: 26px 24px; }
-  .fact b { display: block; font-size: 30px; font-weight: 700; letter-spacing: -.03em; margin-bottom: 6px; }
-  .fact span { font-size: 13px; color: var(--muted); line-height: 1.5; display: block; }
-  .fact .where { font-family: var(--mono); font-size: 10px; color: var(--faint); margin-top: 10px; display: block; }
-
-  .endcta { text-align: center; padding: 60px 28px 130px; }
-  .endcta .big { font-size: clamp(26px, 3vw, 42px); font-weight: 700; letter-spacing: -.03em; margin-bottom: 32px; line-height: 1.15; }
-  .endcta .big em { font-style: normal; color: var(--accent); }
-
-  footer {
-    border-top: 1px solid var(--line); padding: 34px max(28px, 4vw);
-    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
-    font-family: var(--mono); font-size: 11px; color: var(--muted);
-    position: relative; z-index: 2; background: var(--paper);
-  }
-  footer a { color: var(--muted); text-decoration: none; }
-  footer a:hover { color: var(--ink); }
-
-  #modal {
-    position: fixed; inset: 0; z-index: 100;
-    display: flex; align-items: center; justify-content: center;
-    background: rgba(20,21,26,.35); backdrop-filter: blur(10px); padding: 24px;
-  }
-  #modal[hidden] { display: none; }
-  #modal-card {
-    position: relative; background: var(--paper); border: 1px solid var(--line);
-    border-radius: 26px; padding: 44px 46px; max-width: 580px; width: 100%;
-    box-shadow: 0 30px 90px rgba(20,21,26,.25);
-    animation: pop .45s cubic-bezier(.2,.8,.2,1) both;
-    max-height: 86vh; overflow-y: auto;
-  }
-  @keyframes pop { from { opacity: 0; transform: scale(.94) translateY(14px); } to { opacity: 1; transform: none; } }
-  #modal-card h3 { font-size: clamp(24px, 2.6vw, 34px); font-weight: 700; letter-spacing: -.03em; line-height: 1.1; margin-bottom: 18px; }
-  #modal-card p { font-size: 15px; color: var(--muted); line-height: 1.7; margin-bottom: 14px; }
-  #modal-card p b { color: var(--ink); font-weight: 500; }
-  #modal-x { position: absolute; top: 18px; right: 22px; background: none; border: none; font-size: 26px; color: var(--muted); cursor: pointer; line-height: 1; }
-  #modal-x:hover { color: var(--ink); }
-  .modal-row { display: flex; align-items: center; gap: 22px; margin-top: 26px; flex-wrap: wrap; }
-  #modal-more { font-family: var(--mono); font-size: 12px; color: var(--muted); text-decoration: none; }
-  #modal-more:hover { color: var(--ink); }
-
-  .rv { opacity: 0; transform: translateY(26px); transition: all .8s cubic-bezier(.2,.8,.2,1); }
-  .rv.in { opacity: 1; transform: none; }
-  .ri { animation: rise 1s cubic-bezier(.2,.8,.2,1) both; }
-  .ri.d1 { animation-delay: .08s; } .ri.d2 { animation-delay: .16s; } .ri.d3 { animation-delay: .24s; }
-  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-
-  @media (max-width: 860px) {
-    .copy { top: auto; bottom: 74px; transform: none; right: 24px; max-width: none; }
-    h1 { font-size: clamp(38px, 10.5vw, 56px); }
-    .sub { font-size: 14.5px; max-width: none; margin-bottom: 24px; }
-    .cta { padding: 13px 24px; font-size: 13px; }
-    .joinline input { width: 128px; padding: 12px 16px; font-size: 16px; }
-    #strip { font-size: 9.5px; padding: 14px 24px; }
-    .navlink { display: none; }
-    .gh .gh-label { display: none; }
-    .how-grid { grid-template-columns: 1fr; gap: 36px; }
-    .how-left { position: static; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .ri, .rv, .dl, .da { animation: none !important; transition: none !important; opacity: 1 !important; transform: none !important; }
-  }
-</style>
+<meta name="description" content="Run a language model across the devices in the room. Each holds some of its layers; together they run the whole thing, in the browser, with nothing to install.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preload" href="ui/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="ui/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>(()=>{const q=matchMedia("(prefers-color-scheme: dark)"),set=()=>{let t=null;try{t=localStorage.getItem("swarm-theme")}catch{}document.documentElement.dataset.theme=t||(q.matches?"dark":"light")};set();q.addEventListener("change",set)})()</script>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/swarm-map.css">
+<link rel="stylesheet" href="ui/explainer.css">
+<link rel="stylesheet" href="ui/site.css">
 </head>
 <body>
 
-<div id="stage"><canvas id="mesh"></canvas></div>
-
-<div id="modal" hidden>
-  <div id="modal-card">
-    <button id="modal-x" aria-label="close">×</button>
-    <div class="sec-kicker">WHAT IS AI SWARM</div>
-    <h3>A group of devices,<br>running one model together.</h3>
-    <p>A language model has to be held in memory to run. Most are bigger than any one phone or laptop has, which is why AI usually lives in a data centre.</p>
-    <p>AI Swarm cuts the model into contiguous slices and gives one slice to each device in the room. Every word takes a lap through all of them before it appears on every screen at once.</p>
-    <p>The part we actually built is the <b>scheduler</b>: it measures how fast each device computes and how far it sits from its neighbours, then solves the placement — who is in, in what order, holding which layers, and which one should be host. Other swarms deal layers by pledged memory in join order, so one slow phone sets the pace for everyone.</p>
-    <p>No install. No account. Nothing you type reaches a server.</p>
-    <div class="modal-row">
-      <a class="cta" href="room.html">start a swarm <span class="arrow">→</span></a>
-      <a id="modal-more" href="#how">read the full story ↓</a>
-    </div>
-  </div>
-</div>
-
-<nav id="nav">
-  <a class="wordmark ri" href="./">AI<em>Swarm</em></a>
-  <div class="spacer"></div>
-  <button class="navlink ri d1" id="what-link">what is this?</button>
-  <a class="navlink ri d1" href="probe.html">check this device</a>
-  <a class="gh ri d1" href="https://github.com/tannnmayy/SwarmLLM" target="_blank" rel="noopener" aria-label="AI Swarm on GitHub"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span class="gh-label">github</span></a>
-  <a class="cta ri d1" href="room.html">start a swarm <span class="arrow">→</span></a>
-</nav>
-
-<div id="hero">
-  <div class="copy">
-    <div class="kicker ri">MESH INFERENCE · TEAM SE7EN</div>
-    <h1 class="ri d1">Your phone <span class="dim">can't run</span><br>a big model.<br><span class="acc">Your room can.</span></h1>
-    <p class="sub ri d2">Phones, laptops, the PC in the corner: <b>one code</b> away from becoming a single machine. Each holds a slice of the model; together they run the whole thing. Nothing to install.</p>
-    <div class="joinline ri d3">
-      <a class="cta" id="create" href="room.html">start a swarm <span class="arrow">→</span></a>
-      <input id="code" placeholder="have a code?" maxlength="8" autocomplete="off" aria-label="room code">
-      <button class="cta ghost" id="join">join</button>
-    </div>
-  </div>
-  <div id="strip" class="ri d3">
-    <span>nothing to install</span><span class="sep">·</span>
-    <span>no account</span><span class="sep">·</span>
-    <span>nothing you type reaches a server</span><span class="sep">·</span>
-    <span>keeps going when a device walks away</span>
-  </div>
-</div>
+<header class="nav" id="nav">
+  <a class="mark" href="./" aria-label="AI Swarm, home">AI<em>Swarm</em></a>
+  <nav aria-label="On this page"><a href="#run">How it works</a><a href="#layer">Long chats</a><a href="#planner">The plan</a><a href="#parts">Privacy</a></nav>
+  <span class="grow"></span>
+  <a class="nav-quiet" href="probe.html">Check this device</a>
+  <a class="nav-quiet" href="https://github.com/tannnmayy/SwarmLLM" target="_blank" rel="noopener">GitHub</a>
+  <button type="button" class="icon-btn" id="theme"></button>
+  <a class="btn primary small" href="room.html">Open a room</a>
+</header>
 
 <main>
-  <section id="how">
-    <div class="sec-kicker rv">WHAT IS AI SWARM</div>
-    <h2 class="rv">One model,<br>shared by the room.</h2>
-    <p class="lede rv">A model needs more memory than one everyday device has. AI Swarm lets a room of them share the load — and, unlike dealing layers by whoever pledged most, it <b>measures</b> each device and solves the placement.</p>
-
-    <div class="how-grid">
-      <div class="how-left rv">
-        <div id="demo">
-          <div class="demo-bar">
-            <span class="wdots"><i></i><i></i><i></i></span>
-            <span class="demo-title">room CCPU</span>
-            <button id="demo-live">LIVE</button>
-          </div>
-          <div id="demo-lines"></div>
-        </div>
-      </div>
-      <div class="how-steps rv">
-        <div class="hs"><span class="hs-n">01</span><div><h3>Open a link</h3><p>A four-letter code, or scan the QR on someone's screen. No install, no sign-up, no drivers — a locked-down work laptop can join.</p></div></div>
-        <div class="hs"><span class="hs-n">02</span><div><h3>Chip in what you like</h3><p>You choose how much of your device to lend. It gets measured, not trusted: real speed, real free memory, real latency to every other device.</p></div></div>
-        <div class="hs"><span class="hs-n">03</span><div><h3>Think together</h3><p>Every word laps the room and appears on every screen at once. Take your device back whenever — the room re-plans and carries on.</p></div></div>
-        <div class="hs-note">Private by design. The signalling server introduces devices and then stops mattering: it has no message type that could carry a prompt.</div>
-      </div>
+<section class="hero" id="hero">
+  <canvas id="mesh" aria-hidden="true"></canvas>
+  <div class="hero-in">
+    <div class="hero-copy">
+      <h1>Your phone <span class="dim">can’t run</span> a big model. <span class="acc">Your room can.</span></h1>
+      <p>Phones, laptops, the PC in the corner: one link away from becoming a single machine. Each holds some of the model’s layers, and together they run the whole thing.</p>
+      <form class="hero-join" id="join" action="room.html">
+        <a class="btn primary big" href="room.html">Open a room</a>
+        <span class="or">or</span>
+        <label class="sr" for="code">Room code</label>
+        <input class="input code" id="code" maxlength="8" placeholder="Have a code?" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button type="submit" class="btn big">Join</button>
+      </form>
+      <ul class="hero-facts"><li>Nothing to install, no account</li><li>No server can read what you type</li><li>Carries on when a device walks away</li></ul>
     </div>
-
-    <div class="facts rv">
-      <div class="fact"><b>5.44 tok/s</b><span>Qwen3 0.6B split across two devices, weights streamed from a CDN</span><span class="where">recorded run · README status table</span></div>
-      <div class="fact"><b>49.5 ms</b><span>median network lap for one word to cross the room and come back</span><span class="where">same run</span></div>
-      <div class="fact"><b>13.1 s</b><span>to heal after a device left 58 tokens into an answer — and finish the same sentence</span><span class="where">recorded recovery run</span></div>
-      <div class="fact"><b>295</b><span>tests, covering the wire format, the solver, recovery and delivery</span><span class="where">npm test</span></div>
+    <div class="hero-ring">
+      <div id="ring"></div>
+      <div class="hero-ring-foot"><p id="ring-say">Each mark is a layer of the model, coloured by the device that holds it. Click a device to take it away.</p><button type="button" class="btn small" id="ring-add">Add a device</button></div>
     </div>
-  </section>
-
-  <div class="endcta rv">
-    <div class="big">Your devices are already a <em>cluster</em>.<br>Introduce them.</div>
-    <a class="cta" href="room.html">start a swarm <span class="arrow">→</span></a>
   </div>
+</section>
+
+<section class="band on-blue blue" id="run">
+  <div class="in">
+    <div class="run-head"><h2>One model, split across browser tabs</h2><p>No tab holds the whole model. Each keeps a run of layers, and a small packet of numbers visits every tab to make the next word. Follow one conversation from opening the room to losing a device. Click a tab to see what it holds, or close one.</p></div>
+    <div class="run" id="stage"></div>
+    <p class="foot">The split shown is an example. The answer is real output of Qwen3.5 4B, from a run on one laptop.</p>
+  </div>
+</section>
+
+<section class="band" id="model">
+  <div class="in">
+    <div class="two"><h2>A language model is a line of near-identical layers</h2><div>
+      <p>Text is first split into tokens: words, or pieces of words, each with a number. That number picks a row of values from a large table, and the values pass through the layers in order. The last step scores every token the model knows as the possible next one. The room picks one, adds it to the text and starts again.</p>
+      <p>A layer of Qwen3.5 4B weighs about 65 MB, yet only 2,560 numbers pass from each layer to the next. That is why the line can be cut at any gap and stretched over a network. <b>Drag the cuts.</b></p></div></div>
+    <div class="fig"><div class="line" id="line"></div></div>
+    <p class="cap">Qwen3.5 4B has 32 layers. The host always carries more than its layers: the word table at the start and the last step at the end.</p>
+  </div>
+</section>
+
+<section class="band panel-band" id="layer">
+  <div class="in">
+    <div class="two"><h2>Inside a layer: look back, then work on it</h2><div>
+      <p>First a layer finds out what the rest of the conversation has to say about the current word. Then it works on the result. The second step is the same in every layer. The first comes in two kinds, and the mix is what makes a long chat affordable.</p></div></div>
+    <div class="fig" id="layer-fig"></div>
+    <p class="cap">Shaded boxes hold weights, the part a device downloads. The long lines carry the input past each step and add it back at the end. When a tab closes, its weights can be downloaded again, but its notes and everything it kept are gone and have to be rebuilt.</p>
+
+    <div class="two later"><h3>Why the window can be long</h3><div>
+      <p>If every layer kept something for every word, a long chat would soon outweigh the model itself. Here only one layer in four does. Drag the slider and watch which half of the picture grows.</p></div></div>
+    <div class="fig" id="memory"></div>
+    <p class="cap">Worked out from the shape of Qwen3.5 4B with 2-byte numbers. In a room, this memory is shared out along with the layers, so every device you add makes space for a longer chat.</p>
+  </div>
+</section>
+
+<section class="band" id="guess">
+  <div class="in">
+    <div class="two"><h2>Guess a few words, check them in one lap</h2><div>
+      <p>Between devices, the trips cost more than the arithmetic. A lap carrying four words takes hardly longer than a lap carrying one. So the host makes quick guesses at what comes next and sends them along.</p>
+      <p>The full model checks every guess on the way round. It keeps the ones it would have written itself, drops the first wrong one and everything after it, and adds its own next word. The answer is the same as without guessing. It just arrives in fewer laps.</p></div></div>
+    <div class="fig" id="guess-fig"></div>
+    <p class="cap">An example. How many guesses survive depends on the text: code and quotations are easy to guess, jokes are not.</p>
+  </div>
+</section>
+
+<section class="band panel-band" id="planner">
+  <div class="in">
+    <div class="two"><h2>The fastest graphics chip is filled first</h2><div>
+      <p>For one answer the devices work one after another, so the time for a word is a sum: everyone’s layers, every trip, and the last step on the host. Extra devices add memory, not speed. The planner gives the fastest chip as many layers as it has memory for, then the next, and checks the result against every other arrangement. Whoever would only slow the room down stays free as a spare.</p></div></div>
+    <div class="fig planner" id="planner-fig"></div>
+    <p class="cap">Example devices; move the sliders. The times are estimates from layer sizes and chip speeds. A real answer also pays for everything around the arithmetic.</p>
+  </div>
+</section>
+
+<section class="band" id="wire">
+  <div class="in">
+    <div class="two"><h2>What crosses the network</h2><div>
+      <p>For each word, one row of numbers. They travel in slices of at most 4,600 bytes, because browsers release only a few packets at a time and a longer message would wait for an extra round trip. A question goes as a batch of such rows, with several batches on the way at once, so a long document is read while its end is still being sent.</p></div></div>
+    <div class="fig" id="wire-fig"></div>
+  </div>
+</section>
+
+<section class="band panel-band" id="parts">
+  <div class="in">
+    <div class="two"><h2>The server delivers files and introductions. Only the tabs compute.</h2><div>
+      <p>Everything the application is made of runs inside the browser tab. Choose a journey and see which parts take part in it.</p></div></div>
+    <div class="fig" id="parts-fig"></div>
+    <h3 class="later-h">Who sees what</h3>
+    <div class="sees-table" id="sees"></div>
+  </div>
+</section>
+
+<section class="band" id="leave">
+  <div class="in">
+    <div class="two"><h2>When a device leaves, its memory of the chat leaves with it</h2><div>
+      <p>Devices in a living room come and go, so losing one is ordinary. Its layers can be downloaded again by someone else. What it remembered of the conversation cannot, so the room rebuilds that by running the conversation through once more.</p></div></div>
+    <ol class="path"><li><b>Notice</b><span>The others stop hearing from it.</span></li><li><b>Wait, briefly</b><span>A phone that lost its connection gets a moment to come back to its own layers.</span></li><li><b>Plan again</b><span>If it stays away, its layers go to whoever has room.</span></li><li><b>Load</b><span>Only the layers that moved are fetched.</span></li><li><b>Run it through again</b><span>The conversation so far, in large batches.</span></li><li><b>Carry on</b><span>From the same word, in the same sentence.</span></li></ol>
+    <h3 class="later-h">Three rules keep the answer the same</h3>
+    <div class="three"><div><h4>The same words</h4><p>The host keeps every token of the conversation, so nothing is written twice.</p></div><div><h4>In the same groups</h4><p>A graphics chip adds up in a different order when it takes several words at once, and the last digits differ. The room records how words were grouped and repeats it.</p></div><div><h4>With the same luck</h4><p>Each random draw is worked out from the conversation’s seed and the word’s position, so running it again cannot shift it.</p></div></div>
+  </div>
+</section>
+
+<section class="band blue on-blue end">
+  <div class="in end-in">
+    <div><h2>Your devices are already a cluster. Introduce them.</h2><p>Open a room here, then scan its code with your phone.</p><a class="btn big solid" href="room.html">Open a room</a></div>
+    <figure class="speeds"><figcaption>Tokens written per second. Measured on one laptop, with the whole model on one chip.</figcaption>
+      <dl><div><dt>Qwen3.5 4B on an RTX 3060 Laptop</dt><dd><b class="num">49</b></dd><i style="width:45.4%"></i></div><div><dt>Qwen3.5 0.8B on the same chip</dt><dd><b class="num">108</b></dd><i style="width:100%"></i></div><div><dt>Qwen3.5 0.8B on its built-in Radeon</dt><dd><b class="num">16</b></dd><i style="width:14.8%"></i></div></dl></figure>
+  </div>
+</section>
 </main>
 
-<footer>
-  <span>AI Swarm · Team SE7EN</span>
-  <a href="room.html">room</a>
-  <a href="probe.html">check this device</a>
-  <a href="https://github.com/Nehanth/swarmllm" target="_blank" rel="noopener">engine &amp; design adapted from SwarmLLM (MIT)</a>
-  <span style="margin-left:auto">MIT licensed</span>
-</footer>
+<footer class="footer"><span>AI Swarm, by Team SE7EN</span><a href="room.html">Open a room</a><a href="probe.html">Check this device</a><a href="https://github.com/tannnmayy/SwarmLLM" target="_blank" rel="noopener">Source</a><span class="grow"></span><span>Engine and first design from <a href="https://github.com/Nehanth/pooled" target="_blank" rel="noopener">Pooled</a>, MIT. This project is MIT too.</span></footer>
 
-<script type="module">
-// ---------- nav, modal, reveal ----------
-const nav = document.getElementById("nav");
-addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
-
-const modal = document.getElementById("modal");
-const openModal = (e) => { e?.preventDefault(); modal.hidden = false; };
-const closeModal = () => { modal.hidden = true; };
-document.getElementById("what-link").addEventListener("click", openModal);
-document.getElementById("modal-x").addEventListener("click", closeModal);
-document.getElementById("modal-more").addEventListener("click", closeModal);
-modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
-addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
-
-const io = new IntersectionObserver((es) => es.forEach((e) => {
-  if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-}), { threshold: 0.12 });
-document.querySelectorAll(".rv").forEach((el) => io.observe(el));
-
-// ---------- join / create ----------
-const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no O/0/I/1 — these get read aloud
-const newCode = () => Array.from({ length: 4 }, () => ALPHABET[Math.floor(Math.random() * 32)]).join("");
-const go = (code) => { location.href = "room.html#r=" + code; };
-document.getElementById("create").addEventListener("click", (e) => { e.preventDefault(); go(newCode()); });
-const joinNow = () => {
-  const v = document.getElementById("code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (v) go(v); else document.getElementById("code").focus();
-};
-document.getElementById("join").addEventListener("click", joinNow);
-document.getElementById("code").addEventListener("keydown", (e) => { if (e.key === "Enter") joinNow(); });
-
-// ---------- ambient node mesh ----------
-// Devices drift, near ones link up, and light hops between them the way a hidden
-// state hops along the chain. Clicking anywhere drops a new device in and the two
-// nearest ones greet it — the same event the room shows when someone joins.
-const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const cv = document.getElementById("mesh");
-const ctx = cv.getContext("2d");
-const INK = "#16171c", ACCENT = "#2b4eff", MUTED = "#8b877a";
-const NAMES = ["laptop", "phone", "pc", "tablet", "macbook", "desktop", "pixel", "ipad", "thinkpad"];
-const EXTRA = ["you", "desk", "kiosk", "console", "workstation", "chromebook", "surface", "rig"];
-let W = 0, H = 0, DPR = 1, pts = [], pulses = [], rings = [];
-let mouse = { x: -1e4, y: -1e4 };
-let resizeT = null, avoid = { x: 0, y: 0, w: 0, h: 0 };
-const LINK = () => (W < 860 ? 120 : 160);
-const inCopy = (x, y) => x > avoid.x && x < avoid.x + avoid.w && y > avoid.y && y < avoid.y + avoid.h;
-
-function resize() {
-  DPR = Math.min(devicePixelRatio || 1, innerWidth < 860 ? 1.5 : 2);
-  W = innerWidth; H = innerHeight;
-  cv.width = W * DPR; cv.height = H * DPR;
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const mobile = W < 860;
-  const cr = document.querySelector(".copy").getBoundingClientRect();
-  const pad = mobile ? 10 : 20;
-  avoid = { x: cr.left - pad, y: cr.top - pad, w: cr.width + 2 * pad, h: cr.height + 2 * pad };
-  const n = Math.round(W * H / (mobile ? 16000 : 17000));
-  const nLit = Math.min(NAMES.length, mobile ? 5 : 8);
-  const names = NAMES.slice().sort(() => Math.random() - 0.5);
-  pts = []; pulses = [];
-  for (let i = 0; i < n; i++) {
-    const lit = i < nLit;
-    let x = Math.random() * W, y = Math.random() * H;
-    for (let k = 0; lit && inCopy(x, y) && k < 30; k++) { x = Math.random() * W; y = Math.random() * H; }
-    pts.push({
-      x, y, vx: (Math.random() - .5) * .12, vy: (Math.random() - .5) * .12,
-      r: 1.2 + Math.random() * 1.6, lit, label: lit ? names[i] : null, ph: Math.random() * 6.28,
-    });
-  }
-  pts.sort(() => Math.random() - .5);
-}
-addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(resize, 120); });
-
-function sendLight(a, b) {
-  // Greedy hop toward the target through whatever points are in range — a light
-  // with no route simply does not fire, which is the honest thing to draw.
-  const path = [a]; let cur = a; const seen = new Set([a]);
-  for (let hop = 0; hop < 14 && cur !== b; hop++) {
-    let best = null, bd = Math.hypot(cur.x - b.x, cur.y - b.y);
-    for (const q of pts) {
-      if (seen.has(q) || (q !== b && inCopy(q.x, q.y))) continue;
-      if (Math.hypot(cur.x - q.x, cur.y - q.y) > LINK() * 1.3) continue;
-      const dt = Math.hypot(q.x - b.x, q.y - b.y);
-      if (dt < bd) { bd = dt; best = q; }
-    }
-    if (!best) break;
-    path.push(best); seen.add(best); cur = best;
-  }
-  if (path.length > 1) pulses.push({ path, i: 0, t: 0 });
-}
-
-function physics() {
-  for (const p of pts) {
-    if (p.lit && inCopy(p.x, p.y)) {
-      const cx = avoid.x + avoid.w / 2, cy = avoid.y + avoid.h / 2;
-      p.vx += (p.x - cx) * .0006; p.vy += (p.y - cy) * .0006;
-      p.vx = Math.max(-.5, Math.min(.5, p.vx)); p.vy = Math.max(-.5, Math.min(.5, p.vy));
-    }
-    p.x += p.vx; p.y += p.vy;
-    if (p.x < -20) p.x = W + 20; if (p.x > W + 20) p.x = -20;
-    if (p.y < -20) p.y = H + 20; if (p.y > H + 20) p.y = -20;
-  }
-  if (Math.random() < .035 && pulses.length < (W < 860 ? 4 : 7)) {
-    const lit = pts.filter((p) => p.lit);
-    if (lit.length > 1) {
-      const a = lit[Math.floor(Math.random() * lit.length)];
-      let b = lit[Math.floor(Math.random() * lit.length)];
-      if (b === a) b = lit[(lit.indexOf(a) + 1) % lit.length];
-      sendLight(a, b);
-    }
-  }
-  for (let i = rings.length - 1; i >= 0; i--) { rings[i].t += .018; if (rings[i].t >= 1) rings.splice(i, 1); }
-  for (let i = pulses.length - 1; i >= 0; i--) {
-    const pu = pulses[i];
-    const a = pu.path[pu.i], b = pu.path[pu.i + 1];
-    const len = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
-    pu.t += 2.6 / len;
-    if (pu.t >= 1) { pu.t = 0; pu.i++; if (pu.i >= pu.path.length - 1) pulses.splice(i, 1); }
-  }
-}
-
-document.addEventListener("pointerdown", (e) => {
-  if (scrollY >= H || e.target.closest("a, button, input, #modal, #demo")) return;
-  const used = new Set(pts.filter((p) => p.label).map((p) => p.label));
-  const label = [...NAMES, ...EXTRA].find((n) => !used.has(n)) || "device " + (used.size + 1);
-  const p = { x: e.clientX, y: e.clientY, vx: (Math.random() - .5) * .12, vy: (Math.random() - .5) * .12,
-              r: 2.2, lit: true, label, ph: Math.random() * 6.28 };
-  pts.push(p);
-  rings.push({ x: p.x, y: p.y, t: 0 });
-  const near = pts.filter((q) => q.lit && q !== p)
-    .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y)).slice(0, 2);
-  near.forEach((q, i) => setTimeout(() => sendLight(q, p), 250 + i * 500));
-});
-
-function draw(now) {
-  ctx.clearRect(0, 0, W, H);
-  const px = (mouse.x - W / 2), py = (mouse.y - H / 2);
-  const GS = W < 860 ? 27 : 19;
-  const gx0 = -((px * .016) % GS), gy0 = -((py * .016) % GS);
-  ctx.fillStyle = INK;
-  for (let gx = gx0 - GS; gx < W + GS; gx += GS) for (let gy = gy0 - GS; gy < H + GS; gy += GS) {
-    const dx = gx - mouse.x, dy = gy - mouse.y, d = Math.hypot(dx, dy);
-    let x = gx, y = gy, a = .14, r = .9;
-    if (d < 200 && d > .1) { const f = 1 - d / 200; x += dx / d * f * f * 20; y += dy / d * f * f * 20; a = .14 + f * .22; r = .9 + f * .6; }
-    ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  const L = LINK();
-  ctx.lineWidth = 1;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i];
-    for (let j = i + 1; j < pts.length; j++) {
-      const b = pts[j];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (d > L) continue;
-      const k = 1 - d / L;
-      ctx.strokeStyle = (a.lit && b.lit) ? ACCENT : INK;
-      ctx.globalAlpha = k * ((a.lit && b.lit) ? .22 : .09);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
-    if (dm < L * 1.1) {
-      ctx.strokeStyle = ACCENT; ctx.globalAlpha = (1 - dm / (L * 1.1)) * .35;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(mouse.x, mouse.y); ctx.stroke();
-    }
-  }
-  ctx.globalAlpha = 1;
-  for (const pu of pulses) {
-    const a = pu.path[pu.i], b = pu.path[pu.i + 1];
-    const x = a.x + (b.x - a.x) * pu.t, y = a.y + (b.y - a.y) * pu.t;
-    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.2; ctx.globalAlpha = .45;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(x, y); ctx.stroke();
-    ctx.globalAlpha = .14;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    ctx.globalAlpha = 1; ctx.lineWidth = 1;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, 14);
-    g.addColorStop(0, "rgba(43,78,255,0.7)"); g.addColorStop(1, "rgba(43,78,255,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 14, 0, 7); ctx.fill();
-    ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill();
-  }
-  for (const r of rings) {
-    ctx.strokeStyle = ACCENT; ctx.globalAlpha = (1 - r.t) * .6; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.arc(r.x, r.y, 6 + r.t * 70, 0, 7); ctx.stroke();
-  }
-  ctx.globalAlpha = 1; ctx.lineWidth = 1;
-  for (const p of pts) {
-    if (p.lit) {
-      const glow = .55 + .45 * Math.sin(now / 900 + p.ph);
-      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
-      g.addColorStop(0, `rgba(43,78,255,${.28 * glow})`); g.addColorStop(1, "rgba(43,78,255,0)");
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, 16, 0, 7); ctx.fill();
-      ctx.fillStyle = ACCENT; ctx.globalAlpha = .6 + .4 * glow;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + .6, 0, 7); ctx.fill();
-      if (p.label && !inCopy(p.x, p.y)) {
-        ctx.font = '10px "JetBrains Mono", monospace'; ctx.textAlign = "left";
-        ctx.fillStyle = MUTED; ctx.globalAlpha = .55 + .35 * glow;
-        ctx.fillText(p.label, p.x + 9, p.y + 3.5);
-      }
-    } else {
-      ctx.fillStyle = INK; ctx.globalAlpha = .28;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-}
-
-let running = true;
-function loop(now) {
-  // Stop entirely once the hero is scrolled past: this canvas is decoration, and a
-  // phone should not spend battery drawing something nobody can see.
-  if (running && scrollY < H) { physics(); draw(now); }
-  requestAnimationFrame(loop);
-}
-document.addEventListener("visibilitychange", () => { running = !document.hidden; });
-addEventListener("mousemove", (e) => { mouse = { x: e.clientX, y: e.clientY }; });
-addEventListener("mouseleave", () => { mouse = { x: -1e4, y: -1e4 }; });
-resize();
-if (!reduced) requestAnimationFrame(loop); else draw(0);
-
-// ---------- replay of a real run ----------
-// Every line below is from the recorded two-device run in the README status table,
-// not an invented transcript. The timings are compressed; the numbers are not.
-const demoEl = document.getElementById("demo-lines");
-const demoLive = document.getElementById("demo-live");
-const DEMO = [
-  [0,    `<b>laptop</b> opened room <span class="hl">CCPU</span> · measured 4.0 ms/layer`],
-  [900,  `<b>+ pc</b> joined · measured 3.4 ms/layer · RTT <b>1 ms</b>`],
-  [1800, `planner: <b>2 devices</b>, host <b>pc</b> — it runs the LM head fastest`],
-  [2600, `<b>Qwen3 0.6B</b> · layers dealt: pc <b>0–15</b> · laptop <b>16–27</b>`],
-  [3400, `pulling only its own layers from the CDN<span class="dprog"><span></span></span>`],
-  [4900, `laptop <b>191.4 MB</b> · pc <b>412.8 MB</b> — not 610 MB twice`],
-  [5700, `<span class="hl">swarm online</span> · <b>you:</b> name three primary colours`],
-  [6600, `<div class="da">The three primary colours are <b>red</b>, <b>blue</b>, and <b>yellow</b>. These are the basic colours used in pigments and paint mixing.</div>`],
-  [7900, `<b>144 tokens</b> · <b>5.44 tok/s</b> · median lap <b>49.5 ms</b>`],
-];
-let demoT = [];
-function playDemo() {
-  demoT.forEach(clearTimeout); demoT = [];
-  demoEl.innerHTML = "";
-  demoLive.textContent = "LIVE";
-  demoLive.classList.remove("again");
-  for (const [at, html] of DEMO) {
-    demoT.push(setTimeout(() => {
-      const d = document.createElement("div");
-      d.className = "dl";
-      d.innerHTML = html;
-      demoEl.appendChild(d);
-      while (demoEl.scrollHeight > demoEl.clientHeight && demoEl.firstChild) demoEl.removeChild(demoEl.firstChild);
-    }, reduced ? 0 : at));
-  }
-  demoT.push(setTimeout(() => {
-    demoLive.textContent = "REPLAY";
-    demoLive.classList.add("again");
-  }, reduced ? 0 : DEMO[DEMO.length - 1][0] + 900));
-}
-demoLive.addEventListener("click", () => { if (demoLive.classList.contains("again")) playDemo(); });
-// Only start when it scrolls into view, so the whole thing is not already over by
-// the time anyone looks at it.
-const demoIO = new IntersectionObserver((es) => es.forEach((e) => {
-  if (e.isIntersecting) { playDemo(); demoIO.disconnect(); }
-}), { threshold: 0.3 });
-demoIO.observe(document.getElementById("demo"));
-</script>
+<script type="module" src="ui/site.js"></script>
 </body>
 </html>
