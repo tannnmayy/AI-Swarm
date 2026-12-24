@@ -100,7 +100,7 @@ function renderPeers() {
   $("peers").innerHTML = list.map((p) => `
     <div class="peer">
       <span><span class="dot ${p.ready ? "on" : ""}"></span>${p.name}<span class="dim"> · ${p.id}</span></span>
-      <span class="v">${p.rtt == null ? "—" : p.rtt + " ms"}</span>
+      <span class="v">${p.rtt == null ? "—" : p.rtt + " ms"}${p.mbps ? " · " + p.mbps + " Mbit/s" : ""}${p.path ? " · " + p.path : ""}</span>
     </div>`).join("");
   const anyReady = list.some((p) => p.ready);
   $("bounce").disabled = $("bounce5k").disabled = $("storm").disabled = !anyReady;
@@ -113,7 +113,8 @@ async function join() {
   localStorage.setItem("swarm-name", name);
   $("go").disabled = true;
 
-  mesh = new Mesh({ room: code, name, meta: { ua: navigator.userAgent.slice(0, 60) } });
+  // a test page has no owner to knock at: whoever knows the code comes in
+  mesh = new Mesh({ room: code, name, open: true, meta: { ua: navigator.userAgent.slice(0, 60) } });
 
   mesh.on("peer", (p) => { log("link open to " + p.name + " (" + p.id + ")", "ok"); renderPeers(); });
   mesh.on("left", (id, why) => { log("peer " + id + " gone: " + why, "warn"); renderPeers(); });
@@ -122,8 +123,8 @@ async function join() {
 
   // Echo any frame straight back. The other side times the round trip.
   mesh.on("frame", (from, f) => {
-    if (f.flags === 0) {
-      mesh.sendFrame(from, { t: "hidden-ret", pos: f.pos, n: f.n, flags: 1, data: f.data });
+    if (f.t !== "ret") {
+      mesh.sendFrame(from, { t: "ret", pos: f.pos, n: f.n, data: f.data });
       return;
     }
     const key = from + ":" + f.pos;
@@ -171,7 +172,7 @@ function bounceOnce(peerId, n) {
         resolve({ ms: performance.now() - t0, exact, bytes: data.byteLength, clean: !looksBad(back) });
       },
     });
-    if (!mesh.sendFrame(peerId, { t: "hidden", pos, n: 1, flags: 0, data })) {
+    if (!mesh.sendFrame(peerId, { t: "step", pos, n: 1, data })) {
       clearTimeout(timer); pending.delete(key); reject(new Error("wire not open"));
     }
   });

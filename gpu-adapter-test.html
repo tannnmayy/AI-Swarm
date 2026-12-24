@@ -51,7 +51,8 @@
 <script type="module">
 import { createEngine } from "./engine/factory.mjs";
 import { acquireDevice, cfgFromGGUFMeta, GpuCapabilityError } from "./engine/gpu-adapter.mjs";
-import { parseGGUFHeader, dequantF32 } from "./engine/upstream/gguf.js";
+import { parseGGUFHeader, dequantF32, convertEntry, ggmlTypeBytes } from "./engine/upstream/gguf.js";
+import { loadTensor } from "./engine/loader.mjs";
 
 const $ = (id) => document.getElementById(id);
 const cards = new Map();
@@ -302,8 +303,41 @@ async function run() {
   cards.get("Batched prefill").querySelectorAll(".row")[0].children[1].textContent = batchOk ? "matches CPU reference" : "MISMATCH";
   cards.get("Batched prefill").querySelectorAll(".row")[0].children[1].className = "v " + (batchOk ? "ok" : "bad");
 
+  // ---------------------------------------------------------- weight loader
+  // The loader separates Q4_0 / Q8_0 blocks on the GPU and converts everything else in
+  // worker threads. Random tensors of each format, in awkward sizes and cut in awkward
+  // places, have to come out bit for bit as the vendored JavaScript conversion makes them.
+  row("Weight loader", "status", "running…", "dim");
+  let loadOk = true;
+  try {
+    const back = async (buf) => {
+      const st = device.createBuffer({ size: buf.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(buf, 0, st, 0, buf.size); device.queue.submit([enc.finish()]);
+      await st.mapAsync(GPUMapMode.READ);
+      const out = new Uint8Array(st.getMappedRange().slice(0)); st.destroy(); return out;
+    };
+    const u8 = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength), same = (a, b) => { for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false; return a.length - b.length < 4; };
+    for (const [name, type, rows, cols] of [["Q4_0", 2, 1000, 1024], ["Q4_0, odd block count", 2, 33, 32], ["Q8_0", 8, 700, 1536], ["Q8_0, odd block count", 8, 7, 96], ["Q4_1 to Q8", 3, 400, 2048], ["Q6_K to Q8", 14, 300, 1024]]) {
+      const bytes = new Uint8Array(rows * ggmlTypeBytes(type, cols));
+      let h = 7 + type; for (let i = 0; i < bytes.length; i++) { h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; bytes[i] = h >>> 24; }
+      // the scales must be ordinary numbers, not infinities
+      if (type === 3) for (let b = 0; b < bytes.length; b += 20) { bytes[b + 1] &= 0x3b; bytes[b + 3] &= 0x3b; }
+      if (type === 14) for (let b = 0; b < bytes.length; b += 210) bytes[b + 209] &= 0x3b;
+      const info = { name, ggmlType: type, shape: [rows, cols], nElems: rows * cols, byteLength: bytes.length }, pieces = [];
+      for (let o = 0, k = 1; o < bytes.length; k++) { const n = Math.min(bytes.length - o, (k * 7919) % 65537 + 1); pieces.push(bytes.subarray(o, o + n)); o += n; }
+      const got = await loadTensor(device, info, pieces, { gpu: true, cpu: true }), want = convertEntry(info, bytes);
+      const ok = got.kind === want.kind && same(await back(got.gpu.qs), u8(want.qs)) && same(await back(got.gpu.sc), u8(want.scales)) && same(u8(got.qs), u8(want.qs)) && same(u8(got.scales), u8(want.scales));
+      got.gpu.qs.destroy(); got.gpu.sc.destroy();
+      row("Weight loader", `${name}, ${pieces.length} pieces`, ok ? "bit-exact" : "DIFFERS", ok ? "ok" : "bad");
+      loadOk &&= ok;
+    }
+  } catch (e) { loadOk = false; row("Weight loader", "error", String(e.stack || e), "bad"); }
+  cards.get("Weight loader").querySelectorAll(".row")[0].children[1].textContent = loadOk ? "matches the vendored conversion" : "MISMATCH";
+  cards.get("Weight loader").querySelectorAll(".row")[0].children[1].className = "v " + (loadOk ? "ok" : "bad");
+  R.loader = { ok: loadOk };
+
   device.destroy?.();
-  const allOk = wholeOk && splitOk && batchOk;
+  const allOk = wholeOk && splitOk && batchOk && loadOk;
   finish(allOk ? "PASS" : "FAIL",
     allOk ? "The adapter/factory boundary (engine/gpu-adapter.mjs, engine/factory.mjs) loads a real GGUF over a real range request and computes correctly, whole, split and batched."
           : "A numerical or loading mismatch — do not treat Qwen3 0.6B as reachable until this is understood.",

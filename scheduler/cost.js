@@ -19,6 +19,18 @@
 
 // ---------------------------------------------------------------- model spec
 
+// Two makers of the same shape. scheduler/spec.js reads a GGUF model's manifest and
+// fills the per-layer arrays below, because the models people chat with here mix two
+// kinds of layer. This one serves the CPU demo model, whose layers are all alike.
+//
+//   bytesOf[i]  GPU bytes of layer i's weights       (absent: layerBytes for every layer)
+//   stateOf[i]  bytes of its running state           (absent: kvBytesPerLayer)
+//   workOf[i]   its decode cost, average layer = 1   (absent: 1)
+//   bindOf[i]   its largest single buffer binding    (absent: no limit applies)
+//
+// Everything downstream goes through layerSums(), so a caller never has to ask which
+// kind of spec it was given.
+//
 // Derive everything the planner needs from a model manifest.
 //
 // `precision` is the width weights occupy IN MEMORY, which is not the width on disk.
@@ -71,29 +83,68 @@ export function modelSpec(manifest, { precision = "f32", maxSeq = 512 } = {}) {
   };
 }
 
+// ---------------------------------------------------------------- per-layer sums
+
+// Running totals over the layers, so any contiguous range costs one subtraction:
+// memory of layers [a, b) is need[b] - need[a]. Cached per spec; a spec is never
+// edited after it is made.
+const sumsOf = new WeakMap();
+export function layerSums(spec) {
+  let s = sumsOf.get(spec);
+  if (s) return s;
+  const L = spec.layers;
+  const need = new Float64Array(L + 1), work = new Float64Array(L + 1);
+  for (let i = 0; i < L; i++) {
+    need[i + 1] = need[i] + (spec.bytesOf ? spec.bytesOf[i] + spec.stateOf[i] : spec.layerBytes + spec.kvBytesPerLayer);
+    work[i + 1] = work[i] + (spec.workOf ? spec.workOf[i] : 1);
+  }
+  s = { need, work, uniform: !spec.bytesOf && !spec.workOf };
+  sumsOf.set(spec, s);
+  return s;
+}
+
+// Decode work of layers [from, from + count), in average layers.
+export function workFor(spec, count, from = 0) {
+  const { work } = layerSums(spec);
+  return work[from + count] - work[from];
+}
+
 // ---------------------------------------------------------------- memory
 
-export function memoryFor(spec, layerCount, isHost) {
+export function memoryFor(spec, layerCount, isHost, from = 0) {
+  const { need } = layerSums(spec);
   return (
-    layerCount * (spec.layerBytes + spec.kvBytesPerLayer) +
+    (need[from + layerCount] - need[from]) +
     (isHost ? spec.embedBytes : 0) +
     spec.scratchBytes
   );
 }
 
-// How many layers this device could hold, as host or as a worker.
-// Assumes every layer costs the same bytes. True for dense models, false for a hybrid
-// one whose attention blocks carry a KV cache that its recurrent blocks do not. See the
-// note above `allocate()` in plan.js for the full list of what hybrid support needs.
-export function layerCap(spec, device, isHost) {
+// How many layers this device could hold in one run, as host or as a worker. When the
+// layers differ the answer depends on where the run starts, hence `from`; a host always
+// starts at layer 0.
+//
+// Two limits, not one: the memory it pledged, and the largest buffer its GPU will bind.
+// An attention layer's K for the whole window is a single binding, so a phone that
+// binds 128 MB cannot take an attention layer of a very long window however much memory
+// it lends -- the engine would refuse the load, after the download.
+export function layerCap(spec, device, isHost, from = 0) {
   const free = device.budgetBytes - (isHost ? spec.embedBytes : 0) - spec.scratchBytes;
   if (free <= 0) return 0;
-  return Math.max(0, Math.floor(free / (spec.layerBytes + spec.kvBytesPerLayer)));
+  if (!spec.bytesOf) return Math.max(0, Math.floor(free / (spec.layerBytes + spec.kvBytesPerLayer)));
+
+  const { need } = layerSums(spec), L = spec.layers, bind = device.maxBindBytes || Infinity;
+  let n = 0;
+  while (from + n < L && need[from + n + 1] - need[from] <= free && !(spec.bindOf?.[from + n] > bind)) n++;
+  return n;
 }
 
-// A host must hold the embedding table (which is also the LM head when tied) and at
-// least one layer. Devices that cannot are workers only -- typically phones.
+// A host must hold the output head on its GPU, the embedding table in ordinary memory,
+// and at least one layer. Devices that cannot are workers only -- typically phones.
 export function canHost(spec, device) {
+  if (device.canHost === false) return false;
+  if (device.ramBytes != null && spec.hostRamBytes > device.ramBytes) return false;
+  if (device.maxBindBytes && spec.hostBind > device.maxBindBytes) return false;
   return layerCap(spec, device, true) >= 1;
 }
 
@@ -109,19 +160,35 @@ export function hopMs(spec, rttMs, linkMbps) {
 
 // What the host does that nobody else can: embed, final norm, the LM head matvec,
 // and sampling. Charged at the host's own measured speed.
-export function hostOverheadMs(spec, hostMsPerLayer) {
-  return spec.headRatio * hostMsPerLayer;
+//
+// On a GPU a layer's time is partly reading its weights and partly the fixed cost of
+// launching a dozen small programs, while the head is one launch over a large matrix.
+// Scaling the head by whole layers would charge that fixed cost seventeen times over
+// on a small model, so a device whose memory speed is known (`gbps`, from
+// scheduler/gpu-probe.mjs) is charged for the bytes instead.
+export function hostOverheadMs(spec, hostMsPerLayer, device = null) {
+  const byLayers = spec.headRatio * hostMsPerLayer;
+  if (!(device?.gbps > 0) || !spec.headRead) return byLayers;
+  return Math.min(byLayers, spec.headRead / (device.gbps * 1e6));
 }
+
+// The part of a stage that does not depend on how many layers it holds: handing the
+// GPU its work and waiting for the result to come back. Only a chain pays it. A device
+// that has not measured it reports nothing and is charged nothing.
+export const stageMs = (device, chainLength) => (chainLength > 1 ? device.stageMs || 0 : 0);
 
 // Predict the per-token latency of a concrete arrangement.
 //
 //   chain    device ids in layer order, host first
-//   counts   layers held by each, same order
+//   counts   layers held by each, same order; the ranges run on from layer 0
 //   The hidden state travels host -> chain[1] -> ... -> chain[k] -> host, so a chain
 //   of k workers pays k+1 hops. A solo host pays none.
 export function predict(spec, { chain, counts }, byId, rtt) {
   const host = byId.get(chain[0]);
-  const compute = chain.map((id, i) => counts[i] * byId.get(id).msPerLayer);
+  const starts = [];
+  counts.reduce((at, c) => (starts.push(at), at + c), 0);
+  const compute = chain.map((id, i) =>
+    workFor(spec, counts[i], starts[i]) * byId.get(id).msPerLayer + stageMs(byId.get(id), chain.length));
   const computeMs = compute.reduce((a, b) => a + b, 0);
 
   const hops = [];
@@ -132,7 +199,7 @@ export function predict(spec, { chain, counts }, byId, rtt) {
     hops.push({ from, to, ms: hopMs(spec, rtt(from, to), rtt.mbps ? rtt.mbps(from, to) : 0) });
   }
   const hopMsTotal = hops.reduce((a, h) => a + h.ms, 0);
-  const hostMs = hostOverheadMs(spec, host.msPerLayer);
+  const hostMs = hostOverheadMs(spec, host.msPerLayer, host);
   const totalMs = computeMs + hopMsTotal + hostMs;
 
   return {
@@ -150,7 +217,7 @@ export function predict(spec, { chain, counts }, byId, rtt) {
       layers: counts[i],
       computeMs: compute[i],
       msPerLayer: byId.get(id).msPerLayer,
-      memoryBytes: memoryFor(spec, counts[i], i === 0),
+      memoryBytes: memoryFor(spec, counts[i], i === 0, starts[i]),
     })),
     hops,
   };
