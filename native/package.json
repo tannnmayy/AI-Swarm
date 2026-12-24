@@ -1,0 +1,20 @@
+{
+  "name": "ai-swarm-native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An AI Swarm device without a browser: the room and its WebGPU engine in Node.js, on the graphics card you choose.",
+  "type": "module",
+  "scripts": {
+    "join": "node join.mjs",
+    "gpus": "node join.mjs --list-gpus",
+    "test": "node --test test/native.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "node-datachannel": "0.33.7",
+    "webgpu": "0.6.2",
+    "ws": "^8.18.0"
+  }
+}
