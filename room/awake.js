@@ -9,8 +9,8 @@
 //   1. Screen Wake Lock. The correct API. Chrome/Android and Safari 16.4+.
 //   2. A muted looping video. The old trick, for anything the first does not cover;
 //      a playing video keeps the page active where a wake lock is unavailable.
-//      (Technique noted from SwarmLLM's room, which does the same thing -- see
-//      NOTICE.md. It is a well-known workaround, not their invention.)
+//      (Technique noted from Pooled's room, which does the same thing. It is a
+//      well-known workaround, not their invention.)
 //
 // A wake lock is released by the browser whenever the page is hidden, so it has to be
 // re-acquired on every return to visible rather than taken once at startup.
@@ -20,6 +20,7 @@ let video = null;
 let onVis = null;
 
 export async function keepAwake() {
+  if (typeof document === "undefined") return () => {};      // a terminal does not doze
   const acquire = async () => {
     if (document.visibilityState !== "visible") return;
     try {
@@ -53,6 +54,7 @@ export async function keepAwake() {
 }
 
 export function release() {
+  if (typeof document === "undefined") return;
   try { lock?.release(); } catch {}
   lock = null;
   if (onVis) { document.removeEventListener("visibilitychange", onVis); onVis = null; }

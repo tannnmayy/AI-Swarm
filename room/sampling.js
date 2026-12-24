@@ -16,6 +16,13 @@
 //
 // Order of operations follows the common samplers (Hugging Face, vLLM): penalty,
 // temperature, top-k, top-p, then min-p.
+//
+// Scores come in two forms. An engine without GPU ranking hands over every logit. The
+// hybrid engine ranks on the GPU and hands over the 64 best, { ids, vals }, best first:
+// reading back 512 bytes instead of a megabyte per token is worth several milliseconds
+// a lap. For any top-k up to 20 the 64 best are all that matters, and what matters more
+// is that every path uses them -- a plain step, a checked guess and a replay must all
+// draw from the same list.
 
 // Logits further than DELTA * temperature below the best one carry a relative
 // weight under e^-20 (about 2e-9). With top-k off they are dropped before sorting,
@@ -97,8 +104,9 @@ function nearTop(l, mx, T) {
 //   seen:   tokens already produced in this answer, for the presence penalty
 export function nucleus(logits, params = {}, { seen = null } = {}) {
   const T = +params.temperature || 0;
-  let l = logits;
   const pp = +params.presencePenalty || 0;
+  if (logits.ids) return fromRanked(logits, params, T, pp, seen);
+  let l = logits;
   if (pp && seen?.size) {
     l = Float32Array.from(logits);                 // never write to the caller's logits
     for (const id of seen) if (id >= 0 && id < l.length) l[id] -= pp;
@@ -111,7 +119,25 @@ export function nucleus(logits, params = {}, { seen = null } = {}) {
   if (!cand.length) return { ids: [best], probs: [1], greedy: true };
 
   const mx = l[cand[0]];
-  const w = cand.map((id) => Math.exp((l[id] - mx) / T));
+  return truncate(cand, cand.map((id) => Math.exp((l[id] - mx) / T)), params);
+}
+
+// The same, starting from the best few instead of from everything.
+function fromRanked({ ids, vals, bad }, params, T, pp, seen) {
+  if (bad || !ids.length) throw new Error("the scores for the next token are not finite");
+  let cand = Array.from(ids, (id, j) => ({ id, v: vals[j] }));
+  if (pp && seen?.size) {
+    for (const c of cand) if (seen.has(c.id)) c.v -= pp;
+    cand.sort((a, b) => (b.v - a.v) || (a.id - b.id));
+  }
+  if (!(T > 0)) return { ids: [cand[0].id], probs: [1], greedy: true };
+  const mx = cand[0].v, topK = params.topK > 0 ? Math.floor(params.topK) : 0;
+  cand = topK ? cand.slice(0, topK) : cand.filter((c) => c.v >= mx - DELTA * T);
+  return truncate(cand.map((c) => c.id), cand.map((c) => Math.exp((c.v - mx) / T)), params);
+}
+
+// top-p, then min-p, over candidates sorted best first with their relative weights.
+function truncate(cand, w, params) {
   let keep = w.length;
 
   const topP = +params.topP;

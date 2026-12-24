@@ -3,9 +3,10 @@
 
 import {
   f32ToF16, f16ToF32, packF16, unpackF16, looksBad,
-  encodeFrame, decodeSlice, makeReassembler, SLICE_BYTES,
-  chooseEncoding, packWire, unpackWire,
+  encodeFrame, takeSlice, skipMissing, makeReassembler, SLICE_BYTES, HDR,
+  chooseEncoding, packWire, packReturn, unpackWire,
 } from "../room/wire.js";
+import { HIGH_WATER, Lanes } from "../room/lanes.js";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
@@ -86,180 +87,164 @@ console.log("\npack / unpack");
   ok("looksBad catches an injected NaN", looksBad(dirty));
 }
 
+// one frame through a fresh link; the first frame on a link is number 1
+const through = (msg, { id = 1, shuffle = false, twice = false } = {}) => {
+  const slices = encodeFrame(msg, id), rs = makeReassembler(), got = [];
+  rs.next = id;
+  const order = shuffle ? slices.slice().reverse() : slices;
+  for (const s of twice ? [...order, ...order] : order) got.push(...takeSlice(rs, s));
+  return { got, out: got[0] || null, slices };
+};
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
 console.log("\nframing");
 {
-  const mk = (n) => {
-    const f = new Float32Array(n);
-    for (let i = 0; i < n; i++) f[i] = (i % 211) * 0.013 - 1.3;
-    return packF16(f);
-  };
-  const roundTrip = (data, { shuffle = false, pos = 7, n = 1 } = {}) => {
-    const slices = encodeFrame({ t: "hidden", pos, n, data }, 42);
-    const order = slices.map((_, i) => i);
-    if (shuffle) order.reverse();
-    const rs = makeReassembler();
-    let out = null;
-    for (const i of order) out = decodeSlice(rs, slices[i]) || out;
-    return { out, count: slices.length };
-  };
-
+  const mk = (n) => packF16(Float32Array.from({ length: n }, (_, i) => (i % 211) * 0.013 - 1.3));
   for (const n of [1, 576, 2048, 5120]) {
-    const data = mk(n);
-    const { out, count } = roundTrip(data);
-    const same = out && out.data.length === data.length && out.data.every((v, i) => v === data[i]);
-    ok(`n=${n} (${data.byteLength} B, ${count} slice${count > 1 ? "s" : ""}) round-trips exactly`, !!same);
+    const data = mk(n), { out, slices } = through({ t: "step", pos: 7, data });
+    ok(`n=${n} (${data.byteLength} B, ${slices.length} slice${slices.length > 1 ? "s" : ""}) round-trips exactly`, out && same(out.data, data));
   }
 
   // exactly on the slice boundary is where off-by-ones live
-  const per = SLICE_BYTES - 24;
-  const edge = new Uint16Array(per / 2);
-  edge.fill(0x3c00);
-  const { out: e1, count: c1 } = roundTrip(edge);
-  ok(`exact slice boundary (${per} B) is one slice`, c1 === 1 && !!e1);
-
-  const edge2 = new Uint16Array(per / 2 + 1);
-  edge2.fill(0x3c00);
-  const { count: c2 } = roundTrip(edge2);
-  ok("one byte over the boundary becomes two slices", c2 === 2);
+  const per = SLICE_BYTES - HDR, fill = (n) => new Uint16Array(n).fill(0x3c00);
+  const edge = through({ t: "step", pos: 0, data: fill(per / 2) });
+  ok(`exact slice boundary (${per} B) is one slice`, edge.slices.length === 1 && !!edge.out);
+  ok("one value over the boundary becomes two slices", through({ t: "step", pos: 0, data: fill(per / 2 + 1) }).slices.length === 2);
 
   const big = mk(5120);
-  ok("out-of-order slices reassemble", (() => {
-    const { out } = roundTrip(big, { shuffle: true });
-    return out && out.data.every((v, i) => v === big[i]);
-  })());
+  ok("out-of-order slices reassemble", same(through({ t: "step", pos: 0, data: big }, { shuffle: true }).out.data, big));
+  const dup = through({ t: "step", pos: 3, data: big }, { twice: true });
+  ok("a frame that arrives twice is delivered once", dup.got.length === 1 && same(dup.out.data, big));
+  ok("every slice fits the SCTP budget", through({ t: "prompt", pos: 0, n: 8, data: mk(5120 * 8) }).slices.every((x) => x.byteLength <= SLICE_BYTES));
 
-  ok("duplicate slices are ignored", (() => {
-    const slices = encodeFrame({ t: "hidden", pos: 3, data: big }, 9);
-    const rs = makeReassembler();
-    let done = null, completions = 0;
-    for (const s of [...slices, ...slices]) {
-      const r = decodeSlice(rs, s);
-      if (r) { completions++; done = r; }
-    }
-    return completions === 1 && done.data.every((v, i) => v === big[i]);
-  })());
+  const all = { t: "verify", pos: 123456, n: 8, deal: 40000, lap: 65535, reset: true, all: true, undo: 5, rewind: 3, mark: 4, data: mk(576) };
+  const h = through(all).out;
+  ok("every header field survives", ["t", "pos", "n", "deal", "lap", "reset", "all", "undo", "rewind", "mark"].every((k) => h[k] === all[k]), JSON.stringify({ ...h, data: 0 }));
+  const plain = through({ t: "ret", pos: 0, data: mk(4) }).out;
+  ok("orders that were not given read as not given", plain.undo === null && plain.rewind === null && plain.mark === null && !plain.reset && !plain.all);
+  ok("keeping no guess at all is an order, not its absence", through({ t: "step", pos: 0, undo: 0, data: mk(4) }).out.undo === 0);
 
-  ok("every slice fits the SCTP budget", (() => {
-    const slices = encodeFrame({ t: "hidden", pos: 0, data: mk(5120) }, 1);
-    return slices.every((s) => s.byteLength <= SLICE_BYTES);
-  })());
+  const rs = makeReassembler();
+  ok("a foreign buffer is rejected, not misparsed", !takeSlice(rs, new ArrayBuffer(64)).length && !takeSlice(rs, new ArrayBuffer(4)).length && !takeSlice(rs, "text").length);
+  // slices that contradict each other: a count that does not fit the length, an index out
+  // of range, a second description of the same frame
+  const good = encodeFrame({ t: "step", pos: 0, data: big }, 1);
+  const bad = (f) => { const b = good[0].slice(0); f(new DataView(b)); return b; };
+  ok("slices that contradict themselves are dropped", [(d) => d.setUint16(16, 1), (d) => d.setUint16(14, 99), (d) => d.setUint32(20, 12), (d) => d.setUint8(2, 200)].every((f) => !takeSlice(rs, bad(f)).length));
+  ok("and do not spoil the real frame", (() => { let out = []; for (const x of good) out.push(...takeSlice(rs, x)); return out.length === 1 && same(out[0].data, big); })());
+}
 
-  ok("header fields survive", (() => {
-    const slices = encodeFrame({ t: "hidden-ret-b", pos: 123456, n: 8, flags: 1, data: mk(576) }, 5);
-    const rs = makeReassembler();
-    let out = null;
-    for (const s of slices) out = decodeSlice(rs, s) || out;
-    return out.t === "hidden-ret-b" && out.pos === 123456 && out.n === 8 && out.flags === 1;
-  })());
-
-  ok("a foreign buffer is rejected, not misparsed", (() => {
-    const rs = makeReassembler();
-    return decodeSlice(rs, new ArrayBuffer(64)) === null && decodeSlice(rs, new ArrayBuffer(4)) === null;
-  })());
+console.log("\norder");
+{
+  const f = (id, v) => encodeFrame({ t: "step", pos: id, data: Float32Array.of(v) }, id)[0];
+  const rs = makeReassembler();
+  ok("a frame that overtakes another waits for it", takeSlice(rs, f(2, 2)).length === 0 && takeSlice(rs, f(3, 3)).length === 0);
+  ok("and all of them come out in the order they were sent", takeSlice(rs, f(1, 1)).map((x) => x.pos).join() === "1,2,3");
+  takeSlice(rs, f(5, 5));
+  ok("a frame that is gone for good can be given up on", skipMissing(rs).map((x) => x.pos).join() === "5" && takeSlice(rs, f(4, 4)).length === 0 && takeSlice(rs, f(6, 6)).length === 1);
 }
 
 console.log("\nprecision choice");
 {
-  // f16 is only worth paying for when it removes a slice. Below that it loses
-  // precision for nothing, and lossy activations make the answer depend on where the
-  // model happened to be split.
+  // f16 rounds, and where it rounds depends on where the model is cut. It is only worth
+  // that on a link too slow to carry the real numbers.
   ok("dim 576 (SmolLM2 135M) sends f32 — same slice count", chooseEncoding(576) === "f32");
-  ok("dim 1024 (Qwen3 0.6B) sends f32 — same slice count", chooseEncoding(1024) === "f32");
-  ok("dim 2048 (Qwen3 1.7B) sends f16 — f32 would cost a second slice", chooseEncoding(2048) === "f16");
-  ok("dim 5120 (Qwen 3.8 27B) sends f16", chooseEncoding(5120) === "f16");
+  ok("dim 1024 (0.8B) sends f32 on any link — same slice count", chooseEncoding(1024) === "f32" && chooseEncoding(1024, 1) === "f32");
+  ok("dim 2560 (4B) sends f32 on a home network", chooseEncoding(2560, 100) === "f32");
+  ok("dim 2560 sends f16 on a slow link", chooseEncoding(2560, 8) === "f16");
+  ok("a wider model needs a faster link for it", chooseEncoding(2560, 25) === "f32" && chooseEncoding(4096, 25) === "f16" && chooseEncoding(4096, 40) === "f32");
+  ok("a link nobody has measured is not assumed to be fast", chooseEncoding(2560) === "f16");
 
-  const src = new Float32Array(576);
-  for (let i = 0; i < src.length; i++) src[i] = Math.sin(i * 0.41) * 2.7 + 1e-7 * i;
-
-  ok("an f32 frame round-trips BIT-EXACTLY", (() => {
-    const enc = chooseEncoding(576);
-    const slices = encodeFrame({ t: "hidden", pos: 5, data: packWire(src, enc) }, 1);
-    const rs = makeReassembler();
-    let out = null;
-    for (const s of slices) out = decodeSlice(rs, s) || out;
-    if (out.enc !== "f32" || slices.length !== 1) return false;
-    const back = unpackWire(out.data, out.enc);
-    return back.length === src.length && back.every((v, i) => v === src[i]);
-  })());
-
-  ok("f32 costs no extra slice at dim 576", (() => {
-    const a = encodeFrame({ t: "hidden", pos: 0, data: packWire(src, "f32") }, 2).length;
-    const b = encodeFrame({ t: "hidden", pos: 0, data: packWire(src, "f16") }, 3).length;
-    return a === b && a === 1;
-  })());
-
-  ok("the receiver reads the encoding from the frame, not from configuration", (() => {
-    // a peer that sent f16 and a peer that sent f32 both decode correctly, with no
-    // negotiation between them
-    const rs = makeReassembler();
-    let a = null, b = null;
-    for (const s of encodeFrame({ t: "hidden", pos: 1, data: packWire(src, "f16") }, 10)) a = decodeSlice(rs, s) || a;
-    for (const s of encodeFrame({ t: "hidden", pos: 2, data: packWire(src, "f32") }, 11)) b = decodeSlice(rs, s) || b;
-    if (a.enc !== "f16" || b.enc !== "f32") return false;
-    const ba = unpackWire(a.data, a.enc), bb = unpackWire(b.data, b.enc);
-    // f32 is exact; f16 is close but not equal -- which is the whole point
-    return bb.every((v, i) => v === src[i]) && ba.some((v, i) => v !== src[i]);
-  })());
-
-  ok("user flags survive alongside the encoding flag", (() => {
-    const rs = makeReassembler();
-    let out = null;
-    for (const s of encodeFrame({ t: "hidden-ret", pos: 9, flags: 1, data: packWire(src, "f32") }, 12)) out = decodeSlice(rs, s) || out;
-    return out.flags === 1 && out.enc === "f32";
-  })());
+  const src = Float32Array.from({ length: 576 }, (_, i) => Math.sin(i * 0.41) * 2.7 + 1e-7 * i);
+  const a = through({ t: "step", pos: 5, data: packWire(src, "f32") });
+  ok("an f32 frame round-trips BIT-EXACTLY", a.out.enc === "f32" && a.slices.length === 1 && same(unpackWire(a.out.data, a.out.enc), src));
+  ok("f32 costs no extra slice at dim 576", through({ t: "step", pos: 0, data: packWire(src, "f16") }).slices.length === 1);
+  // a peer that sent f16 and one that sent f32 both decode correctly, with no negotiation
+  const b = through({ t: "step", pos: 1, data: packWire(src, "f16") }).out;
+  ok("the receiver reads the encoding from the frame, not from configuration", b.enc === "f16" && unpackWire(b.data, b.enc).some((v, i) => v !== src[i]));
 }
 
-// A prompt chunk crosses the wire as one frame of n consecutive hidden states. At
-// 64 positions of Qwen3 0.6B that is 256 KB -- dozens of slices -- so reassembly is
-// exercised at a size the single-token path never reaches.
-console.log("\nbatched frames");
+// A prompt run crosses the wire as one frame of n consecutive hidden states. At 256
+// positions of the 4B model that is 2.6 MB, so reassembly is exercised at a size the
+// single-token path never reaches.
+console.log("\nprompt frames");
 {
-  const D = 1024, N = 64;
-  const run = new Float32Array(N * D);
-  for (let i = 0; i < run.length; i++) run[i] = Math.cos(i * 0.013) * 3.1 + 1e-6 * (i % 97);
-  const roundTrip = (msg, id, shuffle = false) => {
-    const slices = encodeFrame(msg, id);
-    if (shuffle) slices.reverse();
-    const rs = makeReassembler();
-    let out = null;
-    for (const s of slices) out = decodeSlice(rs, s) || out;
-    return { out, slices };
+  const D = 1024, N = 64, run = Float32Array.from({ length: N * D }, (_, i) => Math.cos(i * 0.013) * 3.1 + 1e-6 * (i % 97));
+  const a = through({ t: "prompt", pos: 37, n: N, data: packWire(run, "f32") });
+  ok("64 positions round-trip bit-exactly, with their count and first position", a.out.n === N && a.out.pos === 37 && a.slices.length > 50 && same(unpackWire(a.out.data, a.out.enc), run));
+  ok("the same run reassembles from slices arriving in reverse", same(through({ t: "prompt", pos: 0, n: N, data: run }, { shuffle: true }).out.data, run));
+  const h = through({ t: "prompt", pos: 0, n: N, data: packWire(run, "f16") }), back = unpackWire(h.out.data, h.out.enc);
+  let worst = 0; for (let i = 0; i < run.length; i++) worst = Math.max(worst, Math.abs(back[i] - run[i]) / Math.max(1e-3, Math.abs(run[i])));
+  ok("f16 carries the same positions at half the bytes", worst <= 4.88e-4 && h.slices.length <= Math.ceil(a.slices.length / 2) + 1);
+  const r = packReturn(run, N, "f32"), m = through({ t: "ret", pos: 37, n: N, all: true, ...r }), got = unpackWire(m.out.data, m.out.enc, m.out.n);
+  let off = 0; for (let i = 0; i < run.length; i++) off = Math.max(off, Math.abs(got[i] - run[i]) / Math.max(1e-3, Math.abs(run[i])));
+  ok("a prompt's return is half the size and exact where the next word is decided", got.length === run.length && same(got.subarray((N - 1) * D), run.subarray((N - 1) * D)) && off > 0 && off <= 4.88e-4 && r.data.byteLength < 0.52 * run.byteLength);
+  ok("one position alone comes back exact", same(packReturn(run.subarray(0, D), 1, "f32").data, run.subarray(0, D)) && packReturn(run, N, "f16").data instanceof Uint16Array);
+  const view = run.subarray(5 * D, 9 * D);
+  ok("a subarray view is framed from its own bytes, not its parent buffer's start", same(through({ t: "prompt", pos: 5, n: 4, data: view }).out.data, view));
+}
+
+// Two lanes to one device: small frames on both, large ones spread out, and nothing
+// visible to the receiver but the frames in order.
+console.log("\nlanes");
+{
+  class Wire extends EventTarget {
+    constructor() { super(); this.readyState = "open"; this.bufferedAmount = 0; this.sent = []; this.lossy = () => false; this.peer = null; this.limit = Infinity; }
+    send(b) { if (this.readyState !== "open") throw new Error("closed"); if (this.bufferedAmount + b.byteLength > this.limit) throw new Error("full"); this.sent.push(b); this.bufferedAmount += this.hold ? b.byteLength : 0; if (!this.lossy(this.sent.length)) this.peer?.onmessage({ data: b }); }
+    flush() { this.bufferedAmount = 0; this.onbufferedamountlow?.(); }
+    close() { this.readyState = "closed"; this.dispatchEvent(new Event("close")); }
+  }
+  const pair = () => {
+    const got = [], a = new Lanes({ onFrame() {} }), b = new Lanes({ onFrame: (f) => got.push(f) }), wires = [0, 1].map(() => { const x = new Wire(), y = new Wire(); x.peer = y; a.add(x); b.add(y); return x; });
+    return { a, b, wires, got };
   };
-
-  ok("a 64-position f32 batch round-trips bit-exactly, with its count and first position", (() => {
-    const { out, slices } = roundTrip({ t: "hidden-b", pos: 37, n: N, data: packWire(run, "f32") }, 40);
-    if (!out || out.t !== "hidden-b" || out.n !== N || out.pos !== 37 || slices.length < 50) return false;
-    const back = unpackWire(out.data, out.enc);
-    return back.length === run.length && back.every((v, i) => v === run[i]);
-  })());
-
-  ok("the same batch reassembles from slices arriving in reverse", (() => {
-    const { out } = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f32") }, 41, true);
-    return !!out && unpackWire(out.data, out.enc).every((v, i) => v === run[i]);
-  })());
-
-  ok("an f16 batch carries the same positions at half the bytes", (() => {
-    const a = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f32") }, 42);
-    const b = roundTrip({ t: "hidden-b", pos: 0, n: N, data: packWire(run, "f16") }, 43);
-    const back = unpackWire(b.out.data, b.out.enc);
-    let worst = 0;
-    for (let i = 0; i < run.length; i++) worst = Math.max(worst, Math.abs(back[i] - run[i]) / Math.max(1e-3, Math.abs(run[i])));
-    return b.out.enc === "f16" && back.length === run.length && worst <= 4.88e-4 &&
-           b.slices.length <= Math.ceil(a.slices.length / 2) + 1;
-  })());
-
-  ok("a batch return carries one position, labelled with the batch it answers", (() => {
-    const last = run.subarray((N - 1) * D);
-    const { out, slices } = roundTrip({ t: "hidden-ret-b", pos: 37, n: N, data: packWire(last, "f32") }, 44);
-    return out.t === "hidden-ret-b" && out.pos === 37 && out.n === N && slices.length === 1 &&
-           unpackWire(out.data, out.enc).every((v, i) => v === last[i]);
-  })());
-
-  ok("a subarray view is framed from its own bytes, not its parent buffer's start", (() => {
-    const view = run.subarray(5 * D, 9 * D);
-    const { out } = roundTrip({ t: "hidden-b", pos: 5, n: 4, data: packWire(view, "f32") }, 45);
-    return unpackWire(out.data, out.enc).every((v, i) => v === view[i]);
-  })());
+  const step = (pos) => ({ t: "step", pos, data: Float32Array.of(pos, 1, 2) });
+  {
+    const { a, wires, got } = pair();
+    for (let i = 0; i < 5; i++) a.send(step(i));
+    ok("a small frame goes out on both lanes and arrives once", got.map((f) => f.pos).join() === "0,1,2,3,4" && wires.every((w) => w.sent.length === 5) && a.stats.twice === 5);
+  }
+  {
+    const { a, wires, got } = pair();
+    wires[0].lossy = () => true;                                   // everything on this lane is lost
+    for (let i = 0; i < 5; i++) a.send(step(i));
+    ok("losing one lane's packets costs nothing", got.map((f) => f.pos).join() === "0,1,2,3,4");
+  }
+  {
+    const { a, wires, got } = pair(), big = new Float32Array(200000).fill(1.5);
+    wires.forEach((w) => { w.hold = true; });
+    a.send({ t: "prompt", pos: 0, n: 1, data: big });
+    const deep = Math.max(...wires.map((w) => w.bufferedAmount));
+    for (let i = 0; i < 50 && a.queue.length; i++) wires.forEach((w) => w.flush());
+    const share = wires.map((w) => w.sent.length);
+    ok("a large frame is spread over both lanes, once each slice", Math.abs(share[0] - share[1]) <= share[0] / 4 && got.length === 1 && a.stats.twice === 0, share.join());
+    ok("and never piles up inside a channel", deep <= HIGH_WATER && deep > HIGH_WATER / 2, String(deep));
+  }
+  {
+    const { a, wires, got } = pair(), big = new Float32Array(3e6).fill(0.25);      // 12 MB: more than may be queued
+    wires.forEach((w) => { w.hold = true; w.limit = 5 << 20; });
+    a.send({ t: "prompt", pos: 0, n: 1, data: big }); a.send(step(9));
+    const waiting = a.queue.length;
+    for (let i = 0; i < 200 && a.queue.length; i++) wires.forEach((w) => w.flush());
+    ok("what the channels cannot take waits its turn, in order", waiting > 0 && got.map((f) => f.pos).join() === "0,9", `${waiting} waited`);
+  }
+  {
+    // 100 pieces of 4.5 KB: 3.6 Mbit. The clock is ours.
+    let t = 1000; const pace = (feed) => { const L = new Lanes({ onFrame() {}, now: () => t }); feed(L); return L.mbps; };
+    const even = pace((L) => { for (let i = 0; i < 100; i++) { t += 0.72; L._pace(4500, t); } });
+    ok("the speed of a link is read off what pours in", even > 45 && even < 55, String(even));
+    const busy = pace((L) => { L._pace(4500, t); t += 72; for (let i = 0; i < 100; i++) { t += 0.02; L._pace(4500, t); } });
+    ok("a page that was busy and then gets everything at once is not fooled", busy < 55, String(busy));
+  }
+  {
+    const { a, b, wires, got } = pair();
+    a.send(step(0)); wires[0].close();
+    a.send(step(1));
+    ok("a closed lane leaves the other carrying everything", got.length === 2 && a.ready);
+    wires[1].close();
+    ok("with no lane left, sending says so", a.send(step(2)) === false);
+    a.close(); b.close();
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
