@@ -1,0 +1,98 @@
+/* The conversation and what is inside an answer. */
+
+.turn { position: relative; display: grid; gap: 6px; max-width: 100%; margin-bottom: 26px; content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.who { font: 500 13.5px/1.3 var(--head); color: var(--soft); }
+.turn.you { justify-items: end; }
+.turn.you .bubble {
+  max-width: min(86%, 620px); padding: 11px 17px; border-radius: 20px 20px 6px 20px;
+  background: var(--ink); color: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.55;
+}
+.bubble .docs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 9px; white-space: normal; }
+.bubble .doc { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 11px 4px 9px; border-radius: 11px; background: color-mix(in srgb, var(--paper) 16%, transparent); font: 500 13.5px/1.35 var(--head); }
+.bubble .doc svg { flex: none; } .bubble .doc small { flex: none; opacity: .72; font-size: 12.5px; }
+.turn.bot { justify-items: start; }
+.turn.bot .answer { width: 100%; }
+.answer:empty { display: none; }
+
+.turn-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 32px; }
+.turn.you .turn-foot { justify-content: flex-end; }
+.mini { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 100px; background: transparent; color: var(--soft); font: 500 13.5px/1 var(--head); cursor: pointer; }
+.mini:hover { background: var(--sunk); color: var(--ink); }
+.mini.strong { background: var(--ink); color: var(--paper); }
+.mini.strong:hover { background: var(--blue); color: #fff; }
+.turn-stats { font: 400 13px/1.4 var(--body); color: var(--soft); padding-left: 6px; font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (min-width: 760px) {
+  .turn.you:not(.editing) .turn-foot { position: absolute; top: 100%; right: 0; min-height: 30px; opacity: 0; transition: opacity .15s; }
+  .turn.you:not(.editing) { margin-bottom: 30px; content-visibility: visible; }
+  .turn.you:hover .turn-foot, .turn.you:focus-within .turn-foot, .turn.editing .turn-foot { opacity: 1; }
+}
+.turn-note { padding: 7px 13px; border-radius: var(--r-s); background: var(--sunk); font-size: 14px; color: var(--soft); }
+
+.edit { width: min(100%, 620px); }
+.edit textarea { width: 100%; padding: 12px 16px; border: 1.5px solid var(--accent); border-radius: 18px; background: var(--panel); color: var(--ink); font: 400 16px/1.55 var(--body); resize: none; }
+
+/* older than the window: still on the page, no longer in the model's memory */
+.turn.forgotten { opacity: .58; }
+.turn.edge { margin-bottom: 62px; content-visibility: visible; }
+.turn.edge::after { content: "The model no longer remembers anything above this line"; position: absolute; left: 0; right: 0; bottom: -42px; padding-top: 7px; border-top: 1.5px dashed var(--line-strong); text-align: center; font: 500 13px/1.3 var(--head); color: var(--soft); }
+
+/* ---- thinking */
+.thought { width: 100%; }
+.thought summary { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 12px 0 13px; border: 1px solid var(--line); border-radius: 100px; background: var(--panel); font: 500 14px/1 var(--head); color: var(--soft); cursor: pointer; list-style: none; }
+.thought summary::-webkit-details-marker { display: none; }
+.thought summary:hover { color: var(--ink); border-color: var(--line-strong); }
+.thought summary svg { transition: transform .2s; }
+.thought[open] summary svg { transform: rotate(180deg); }
+.thought-k { line-height: 1.4; }
+.thought.live .thought-k { background: linear-gradient(90deg, var(--soft) 0 40%, var(--accent) 50%, var(--soft) 60%) 0 0 / 250% 100%; background-clip: text; color: transparent; animation: sweep 1.8s linear infinite; }
+@keyframes sweep { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+.thought-body { margin: 10px 0 6px; padding-left: 16px; border-left: 2px solid var(--line-strong); color: var(--soft); font-size: 15px; }
+.peek { width: 100%; height: 4.6em; overflow: hidden; display: flex; align-items: flex-end; padding-left: 16px; border-left: 2px solid var(--line-strong); color: var(--soft); font-size: 14.5px; line-height: 1.53; mask-image: linear-gradient(transparent, #000 60%); }
+.waiting { display: flex; align-items: center; gap: 5px; min-height: 32px; color: var(--soft); font: 500 14px/1 var(--head); }
+.waiting i { width: 5px; height: 16px; border-radius: 2px; background: var(--accent); animation: lift 1s ease-in-out infinite; }
+.waiting i:nth-child(2) { animation-delay: .14s; } .waiting i:nth-child(3) { animation-delay: .28s; }
+.waiting span { margin-left: 6px; }
+@keyframes lift { 0%, 60%, 100% { transform: scaleY(.45); opacity: .5; } 30% { transform: scaleY(1); opacity: 1; } }
+
+/* ---- inside an answer */
+.md { overflow-wrap: anywhere; }
+.md-b + .md-b { margin-top: 13px; }
+.md h3, .md h4, .md h5, .md h6 { font-size: 18.5px; line-height: 1.3; letter-spacing: -.01em; }
+.md h5, .md h6 { font-size: 16.5px; }
+.md-b:has(> :is(h3, h4, h5, h6)) { margin-top: 22px; }
+.md-b:first-child { margin-top: 0; }
+.md ul, .md ol { padding-left: 1.45em; }
+.md li { margin: 5px 0; padding-left: 3px; }
+.md li::marker { color: var(--soft); }
+.md li > ul, .md li > ol { margin: 4px 0; }
+.md li .md-code { margin: 9px 0; }
+.md li.task { list-style: none; margin-left: -1.35em; }
+.md .box { display: inline-block; width: 15px; height: 15px; margin-right: 9px; vertical-align: -2px; border: 1.5px solid var(--line-strong); border-radius: 4px; }
+.md .box.on { background: var(--blue); border-color: var(--blue); box-shadow: inset 0 0 0 2.5px var(--panel); }
+.md blockquote { padding: 2px 0 2px 16px; border-left: 3px solid var(--line-strong); color: var(--soft); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+.md strong { font-weight: 650; }
+.md :not(pre) > code { padding: .13em .38em; border-radius: 6px; background: var(--sunk); font-size: .88em; }
+.md math { font-size: 1.08em; }
+.md-math, .md math[display="block"] { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+
+.md-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); width: fit-content; max-width: 100%; }
+.md-table table { border-collapse: collapse; font-size: 15px; line-height: 1.45; }
+.md-table th { padding: 9px 16px; text-align: left; font: 500 14px/1.35 var(--head); color: var(--soft); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.md-table td { padding: 9px 16px; vertical-align: top; min-width: 5.5em; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.md-table tr + tr td { border-top: 1px solid var(--line); }
+
+.md-code { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); overflow: hidden; }
+.md-code-bar { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 6px 0 15px; border-bottom: 1px solid var(--line); font: 500 13px/1 var(--head); color: var(--soft); }
+.md-code-bar button { min-height: 28px; padding: 0 11px; border: 0; border-radius: 100px; background: transparent; color: var(--soft); font: 500 13px/1 var(--head); cursor: pointer; }
+.md-code-bar button:hover { background: var(--sunk); color: var(--ink); }
+.md-code pre { overflow-x: auto; padding: 13px 15px; font: 400 14px/1.6 var(--mono); tab-size: 4; overflow-wrap: normal; }
+.md-code code { font-size: inherit; }
+.t-k { color: var(--accent); } .t-s { color: var(--good); } .t-n { color: var(--warn); } .t-c { color: var(--soft); font-style: italic; } .t-f { color: color-mix(in srgb, var(--d3) 85%, var(--ink)); }
+
+/* words the room guessed ahead and the model then confirmed */
+::highlight(guessed) { text-decoration: underline dotted color-mix(in srgb, var(--accent) 75%, transparent) 1.5px; text-underline-offset: 4px; }
+
+.answer.live .md-b:last-child > :is(p, h3, h4, h5):last-child::after,
+.answer.live .md-b:last-child > :is(ul, ol):last-child > li:last-child::after { content: ""; display: inline-block; width: 8px; height: 1.05em; margin-left: 3px; border-radius: 1.5px; background: var(--accent); vertical-align: -.17em; animation: caret 1s steps(2, jump-none) infinite; }
+@keyframes caret { from { opacity: 1; } to { opacity: .25; } }
