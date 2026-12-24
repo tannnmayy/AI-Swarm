@@ -104,6 +104,49 @@ const PROVENANCE = {
     baseRevision: "1cfa9a7208912126459214e8b04321603b3df60c",
     mirrorDir: "/models/qwen3-4b",
   },
+  // Qwen3.5 and 3.6. Qwen publishes the weights unquantised; these GGUF files are
+  // bartowski's Q4_0 builds of them, pinned the same way. Their header carries the
+  // tokenizer, so no second repo is involved.
+  "qwen3.5-0.8b": {
+    repo: "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
+    revision: "f36b1ea49a332ede8fe5f389bbf5b3575ef71f48",
+    file: "Qwen_Qwen3.5-0.8B-Q4_0.gguf",
+    bytes: 537517152,
+    sha256: "407c9dec5a813ebe4ed381e26b9b04f62b9041ea96f1a054ff9aa67c2fe46b36",
+    mirrorDir: "/models/qwen3.5-0.8b", mirrorFile: "Qwen3.5-0.8B-Q4_0.gguf",
+  },
+  "qwen3.5-2b": {
+    repo: "bartowski/Qwen_Qwen3.5-2B-GGUF",
+    revision: "7d26695454df6de5fbcce2e58681e62dae06ce43",
+    file: "Qwen_Qwen3.5-2B-Q4_0.gguf",
+    bytes: 1296764000,
+    sha256: "91c102fc9a86de80e427057ee938e1e34fcaf3bba956b7296e252406e05f36f6",
+    mirrorDir: "/models/qwen3.5-2b", mirrorFile: "Qwen3.5-2B-Q4_0.gguf",
+  },
+  "qwen3.5-4b": {
+    repo: "bartowski/Qwen_Qwen3.5-4B-GGUF",
+    revision: "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+    file: "Qwen_Qwen3.5-4B-Q4_0.gguf",
+    bytes: 2776033248,
+    sha256: "3e977de32dfb9377ff827f210091cce5d3c05c7b0f0b9b0c8005df7c0677a49b",
+    mirrorDir: "/models/qwen3.5-4b", mirrorFile: "Qwen3.5-4B-Q4_0.gguf",
+  },
+  "qwen3.5-9b": {
+    repo: "bartowski/Qwen_Qwen3.5-9B-GGUF",
+    revision: "182be2fd6c7bc44887d88a91cb03ff009cc9f549",
+    file: "Qwen_Qwen3.5-9B-Q4_0.gguf",
+    bytes: 5741391904,
+    sha256: "a44b0e06af0c97cece312f6dca52b3639d038d1a74a2e194b22e159f9ccdbb21",
+    mirrorDir: "/models/qwen3.5-9b", mirrorFile: "Qwen3.5-9B-Q4_0.gguf",
+  },
+  "qwen3.6-35b": {
+    repo: "bartowski/Qwen_Qwen3.6-35B-A3B-GGUF",
+    revision: "5c2410d71524f4f72b023ce8daf7a80528226d5f",
+    file: "Qwen_Qwen3.6-35B-A3B-Q4_0.gguf",
+    bytes: 20836243072,
+    sha256: "52312daa5b2190c1f5723d33c3315c01c55af4206f6c6e6eb63f3d8dd52bb85e",
+    mirrorDir: "/models/qwen3.6-35b", mirrorFile: "Qwen3.6-35B-A3B-Q4_0.gguf",
+  },
 };
 
 // How each Qwen3 model asks to be decoded, from the "Best Practices" section of the
@@ -115,6 +158,53 @@ const QWEN3_SAMPLING = Object.freeze({
   thinking: Object.freeze({ temperature: 0.6, topP: 0.95, topK: 20, minP: 0 }),
   nonThinking: Object.freeze({ temperature: 0.7, topP: 0.8, topK: 20, minP: 0 }),
 });
+
+// Qwen3.5 / 3.6, same source: the "Best Practices" part of each model card. The two
+// smallest answer without thinking by default and ask for warmer settings; the card for
+// 0.8B also says it is prone to thinking loops, so the room does not offer it thinking
+// unless someone turns it on.
+const QWEN35_SAMPLING = Object.freeze({
+  thinking: Object.freeze({ temperature: 1.0, topP: 0.95, topK: 20, minP: 0, presencePenalty: 1.5 }),
+  nonThinking: Object.freeze({ temperature: 0.7, topP: 0.8, topK: 20, minP: 0, presencePenalty: 1.5 }),
+});
+const QWEN35_SMALL_SAMPLING = Object.freeze({
+  thinking: QWEN35_SAMPLING.thinking,
+  nonThinking: Object.freeze({ temperature: 1.0, topP: 1.0, topK: 20, minP: 0, presencePenalty: 2.0 }),
+});
+
+// One entry of the hybrid family. What differs between sizes is the provenance and the
+// words; everything the room needs to know about the shape comes from the manifest
+// (models/manifests/), which was read out of the file itself.
+// draft: false for a model whose drafting block costs more memory than it is worth.
+function hybrid(id, { label, params, blurb, status, sampling = QWEN35_SAMPLING, why, draft = true }) {
+  const p = PROVENANCE[id];
+  return {
+    id, label, params, blurb, status, draft,
+    engineKind: "hybrid-gguf",
+    architecture: "qwen35",
+    provenance: p,
+    sources: {
+      [ORIGIN.UPSTREAM]: { model: hf(p.repo, p.revision, p.file) },
+      [ORIGIN.MIRROR]: { model: `${p.mirrorDir}/${p.mirrorFile || p.file}` },
+    },
+    // What the bytes are, whichever origin serves them: a device that loaded its layers
+    // from a laptop on the LAN finds them on disk again when it next uses the internet.
+    cacheKey: `${p.repo}@${p.revision}/${p.file}`,
+    expectedFormat: "Q4_0",
+    // The shortest window worth starting a conversation with. The room opens at the
+    // longest one its devices hold without slowing down (scheduler/context.js).
+    maxSeqDefault: 8192,
+    // A cap on one answer, not on the conversation; room.js lowers it when less of the
+    // window is left. Thinking models can legitimately write thousands of tokens first.
+    maxTokensDefault: 8192,
+    thinking: true,
+    thinkDefault: false,
+    sampling,
+    sourceRevision: describeProvenance(p),
+    capabilityRequirements: { webgpu: true },
+    why,
+  };
+}
 
 function ggufSources(p) {
   return {
@@ -134,7 +224,8 @@ function ggufSources(p) {
 export const MODELS = {
   "smollm2-135m": {
     id: "smollm2-135m",
-    label: "SmolLM2 135M · CPU",
+    label: "SmolLM2 135M", params: "135M", shelf: "processor",
+    blurb: "Tiny, and runs on the processor. For rooms where no device has a usable graphics chip.",
     status: STATUS.VERIFIED,
     engineKind: "cpu-smollm",
     // Mirror-only, and not for a convenience reason: what this engine loads is not
@@ -167,7 +258,8 @@ export const MODELS = {
 
   "qwen3-0.6b": {
     id: "qwen3-0.6b",
-    label: "Qwen3 0.6B · Q8_0",
+    label: "Qwen3 0.6B", params: "0.6B", shelf: "earlier",
+    blurb: "The previous generation at its smallest. Loads in seconds.",
     // Promoted from EXPERIMENTAL on 2026-09-10 (IMPLEMENTATION_PLAN.md Phase B):
     // this room's real Q8_0/WebGPU output matched an independent reference
     // implementation exactly, both on prompt tokenization (36/36 tokens) and on
@@ -219,7 +311,7 @@ export const MODELS = {
     // maxSeq 2048), with headroom. tools/probe-gguf.mjs fails if this drops below
     // the real figure, which is how the 512 -> 2048 change was caught.
     minRoomEnvelopeBytes: Math.round(1.2 * GB),
-    capabilityRequirements: { webgpu: true, shaderF16: true },
+    capabilityRequirements: { webgpu: true },
     why: "First real Qwen/GGUF/WebGPU milestone: 28 dense layers, the imported " +
          "DenseEngine already handles Qwen3's QK-norm, a live worker-drop recovery " +
          "produces a token-identical continuation, and greedy output matches an " +
@@ -232,7 +324,8 @@ export const MODELS = {
 
   "qwen3-1.7b": {
     id: "qwen3-1.7b",
-    label: "Qwen3 1.7B · Q8_0",
+    label: "Qwen3 1.7B", params: "1.7B", shelf: "earlier",
+    blurb: "The previous generation. Every layer looks back, so long chats take much more memory.",
     // Promoted 2026-09-10 (IMPLEMENTATION_PLAN.md Phase F) after the full gate:
     // byte-verified download, header probe against config.json, adapter self-test,
     // one-device golden, split equivalence, a live two-device WebRTC room with
@@ -267,7 +360,7 @@ export const MODELS = {
     sourceRevision: describeProvenance(PROVENANCE["qwen3-1.7b"]),
     // Real solo cost is 2193 MB at maxSeq 2048; this carries headroom above it.
     minRoomEnvelopeBytes: Math.round(2.4 * GB),
-    capabilityRequirements: { webgpu: true, shaderF16: true },
+    capabilityRequirements: { webgpu: true },
     why: "Same dense code path as 0.6B, twice as wide (hidden 2048, 28 layers). Greedy " +
          "output matches an independent transformers reference exactly, and a live " +
          "two-device split survives losing a worker mid-answer. Two caveats worth " +
@@ -278,7 +371,8 @@ export const MODELS = {
 
   "qwen3-4b": {
     id: "qwen3-4b",
-    label: "Qwen3 4B · Q8_0",
+    label: "Qwen3 4B", params: "4B", shelf: "earlier",
+    blurb: "The previous generation at 8 bits a weight. Qwen3.5 4B answers better in less memory.",
     status: STATUS.EXPERIMENTAL,
     engineKind: "dense-gguf",
     architecture: "qwen3",
@@ -301,7 +395,7 @@ export const MODELS = {
     wireDtype: "f16",
     sourceRevision: describeProvenance(PROVENANCE["qwen3-4b"]),
     minRoomEnvelopeBytes: Math.round(4.6 * GB),
-    capabilityRequirements: { webgpu: true, shaderF16: true },
+    capabilityRequirements: { webgpu: true },
     why: "Still dense, but 36 layers at hidden 2560 — about 4.2 GB to hold. This is the rung " +
          "where one mid-range GPU stops being able to run the model alone, so a split is no " +
          "longer a demonstration of the idea but the only way to run it at all. The kernels " +
@@ -315,35 +409,31 @@ export const MODELS = {
       "See docs/gpu-reports/2026-09-10-phase-g-qwen3-4b.json.",
   },
 
-  "qwen3.8-27b": {
-    id: "qwen3.8-27b",
-    label: "Qwen 3.8 27B · Q4_0 (hybrid)",
-    status: STATUS.PLANNED,
-    engineKind: "qwen35-gguf",
-    architecture: "qwen35",
-    // No sources at all, deliberately: this rung is blocked on an engine that is
-    // not vendored, so naming a URL would imply it could be loaded by swapping one.
-    sources: null,
-    provenance: null,
-    expectedFormat: "Q4_0",
-    maxSeqDefault: 2048,
-    // Qwen3 reasons in a <think> block before it answers, so the cap has to fit a
-    // whole thought plus the answer after it or the turn dies mid-sentence.
-    // Measured, not guessed: 0.6B needed 275 tokens to finish "Why is the sky blue?
-    // Explain briefly." (60 and 220 both cut it off), and 1.7B was still inside its
-    // <think> block at 320. 640 clears both with room to spare, and against the
-    // 2048-position window above still leaves ~1400 positions for follow-up turns.
-    // room.js lowers this further, per turn, when less context than that remains.
-    maxTokensDefault: 640,
-    wireDtype: "f16",
-    sourceRevision: null,
-    minRoomEnvelopeBytes: Math.round(16.5 * GB),
-    capabilityRequirements: { webgpu: true, shaderF16: true },
-    why: "The end-state capacity demo: 64 blocks (48 Gated DeltaNet + 16 full attention) with MTP.",
-    blockedOn: "engine/upstream/qwen35.js and wgsl/qwen35.js are not vendored yet (see UPSTREAM.md), " +
-               "and the scheduler only models uniform dense layers (see scheduler/plan.js). " +
-               "Cannot be started at all until both land — this is Phase 7/8 of the blueprint, not a URL swap.",
-  },
+  "qwen3.5-0.8b": hybrid("qwen3.5-0.8b", {
+    label: "Qwen3.5 0.8B", params: "0.8B", status: STATUS.EXPERIMENTAL, sampling: QWEN35_SMALL_SAMPLING,
+    blurb: "Small and quick. Runs on a phone; good for trying a room out.",
+    why: "The smallest of the hybrid family. Its hidden state fits one network slice at full precision, so it crosses between devices without any rounding.",
+  }),
+  "qwen3.5-2b": hybrid("qwen3.5-2b", {
+    label: "Qwen3.5 2B", params: "2B", status: STATUS.EXPERIMENTAL, sampling: QWEN35_SMALL_SAMPLING,
+    blurb: "A light everyday assistant for one laptop or a few phones.",
+    why: "Twice the width of 0.8B with the same 24 layers.",
+  }),
+  "qwen3.5-4b": hybrid("qwen3.5-4b", {
+    label: "Qwen3.5 4B", params: "4B", status: STATUS.EXPERIMENTAL,
+    blurb: "The best balance: clear answers, long conversations, two or three devices.",
+    why: "32 layers. One 6 GB graphics chip holds all of it with a long window.",
+  }),
+  "qwen3.5-9b": hybrid("qwen3.5-9b", {
+    label: "Qwen3.5 9B", params: "9B", status: STATUS.EXPERIMENTAL,
+    blurb: "The strongest answers for a room of three or more computers.",
+    why: "Too large for one 6 GB graphics chip with a useful window, which is the case a room exists for.",
+  }),
+  "qwen3.6-35b": hybrid("qwen3.6-35b", {
+    label: "Qwen3.6 35B", params: "35B", status: STATUS.EXPERIMENTAL, draft: false,
+    blurb: "The strongest of all. Each word uses 3 of its 35 billion numbers, so it stays quick for its size.",
+    why: "A mixture of experts: 256 in each layer, 8 at work per word. Its drafting block would cost the host another gigabyte.",
+  }),
 };
 
 // A model can be nominally "verified" or "experimental" and still be unusable on
