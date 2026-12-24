@@ -22,8 +22,9 @@
 // claim: room codes, peer names, and WebRTC SDP/ICE. Never a prompt, an activation,
 // a weight or an answer — there is no message type that could carry one.
 
-const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no O/0/I/1: these get read aloud
-const MAX_ROOM = 12;
+// The rules themselves — who is let in, who owns a room, what is passed on — are shared
+// with the Node server. This file only keeps sockets, the Durable Object way.
+import * as core from "../../../tools/signal-core.mjs";
 
 const json = (obj, init = {}) => new Response(JSON.stringify(obj), {
   ...init,
@@ -126,30 +127,18 @@ export class Room {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.seq = 0;
-    // Peer state lives in the socket's own attachment rather than in a field on
-    // this object, because hibernation evicts the object and its fields but keeps
-    // the sockets. Anything remembered here would be gone on the next message.
+    // Everything about a member lives in its socket's own attachment rather than in a
+    // field on this object, because hibernation evicts the object and its fields but
+    // keeps the sockets. Anything remembered here would be gone on the next message.
   }
 
-  newId() {
-    return `p${(++this.seq).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  }
-
-  sockets() {
-    return this.state.getWebSockets();
-  }
-
-  attach(ws) {
-    try { return ws.deserializeAttachment() || null; } catch { return null; }
-  }
-
-  roster(exclude = null) {
+  members(except = null) {
     const out = [];
-    for (const ws of this.sockets()) {
-      const a = this.attach(ws);
-      if (!a || a.id === exclude) continue;
-      out.push({ id: a.id, name: a.name, meta: a.meta });
+    for (const ws of this.state.getWebSockets()) {
+      if (ws === except) continue;
+      let rec = null;
+      try { rec = ws.deserializeAttachment(); } catch { /* not joined yet */ }
+      if (rec?.id && !rec.gone) out.push({ ws, rec });
     }
     return out;
   }
@@ -158,12 +147,22 @@ export class Room {
     try { ws.send(JSON.stringify(msg)); } catch { /* closing */ }
   }
 
-  broadcast(msg, exclude = null) {
-    for (const ws of this.sockets()) {
-      const a = this.attach(ws);
-      if (!a || a.id === exclude) continue;
-      this.send(ws, msg);
-    }
+  apply(members, self, { out = [], patch = {}, drop = [] }) {
+    const at = (id) => members.find((m) => m.rec.id === id);
+    for (const [id, p] of Object.entries(patch)) { const m = at(id); if (m) m.ws.serializeAttachment(Object.assign(m.rec, p)); }
+    for (const { to, msg } of out) { const ws = to === "me" ? self : at(to)?.ws; if (ws) this.send(ws, msg); }
+    for (const id of drop) { const m = at(id); if (m) this.remove(m.ws, 4000, "left"); }
+  }
+
+  // The socket is still listed while its close handler runs, so a member that has gone
+  // is marked before anyone is told, or it would be told about itself.
+  remove(ws, code = null, why = "") {
+    const me = this.members().find((m) => m.ws === ws);
+    if (!me) return;
+    ws.serializeAttachment({ ...me.rec, gone: true });
+    const rest = this.members(ws);
+    this.apply(rest, null, core.left(rest.map((m) => m.rec), me.rec));
+    if (code) try { ws.close(code, why); } catch { /* already closed */ }
   }
 
   async fetch(request) {
@@ -176,59 +175,29 @@ export class Room {
   }
 
   async webSocketMessage(ws, raw) {
+    if (typeof raw !== "string" || raw.length > 256 * 1024) return;
     let m;
     try { m = JSON.parse(raw); } catch { return; }
-    const me = this.attach(ws);
-
+    if (!m || typeof m !== "object") return;
+    const all = this.members(), me = all.find((x) => x.ws === ws);
     if (m.t === "join") {
       if (me) return;                                    // one join per socket
-      const code = String(m.room || "").toUpperCase().slice(0, 8);
+      const code = String(m.room || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
       if (!code) return this.send(ws, { t: "error", why: "no room code" });
-      if (this.sockets().length > MAX_ROOM) return this.send(ws, { t: "error", why: "room full" });
-
-      const id = this.newId();
-      const info = { id, name: String(m.name || "device").slice(0, 40), meta: m.meta || {} };
-      // Tell the newcomer who is already here BEFORE anyone hears about them, so
-      // the glare rule holds: the newcomer offers to everyone present, and everyone
-      // present only ever answers. Reversing these two lines would let two peers
-      // offer each other at once.
-      this.send(ws, { t: "welcome", id, room: code, peers: this.roster() });
-      ws.serializeAttachment(info);
-      this.broadcast({ t: "peer-join", id, name: info.name, meta: info.meta }, id);
+      const makeId = () => "p" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      const r = core.join(all.map((x) => x.rec), { ...m, room: code }, { makeId });
+      if (!r.me) { for (const { msg } of r.out) this.send(ws, msg); return; }
+      for (const id of r.drop) {                         // a reload replacing its own old socket
+        const old = all.find((x) => x.rec.id === id);
+        if (old) { old.ws.serializeAttachment({ ...old.rec, gone: true }); try { old.ws.close(4001, "replaced"); } catch { /* gone */ } }
+      }
+      ws.serializeAttachment({ ...r.me, room: code });
+      this.apply(this.members(), ws, { out: r.out, patch: r.patch });
       return;
     }
-
-    if (!me) return;                                     // everything below needs a join
-
-    switch (m.t) {
-      case "signal": {
-        // Relay SDP offers/answers and ICE candidates verbatim to one named peer.
-        for (const other of this.sockets()) {
-          const a = this.attach(other);
-          if (a?.id === m.to) { this.send(other, { t: "signal", from: me.id, data: m.data }); break; }
-        }
-        break;
-      }
-      case "meta": {
-        const next = { ...me, meta: m.meta || {} };
-        ws.serializeAttachment(next);
-        this.broadcast({ t: "peer-meta", id: me.id, meta: next.meta }, me.id);
-        break;
-      }
-      case "ping":
-        this.send(ws, { t: "pong", ts: m.ts });
-        break;
-    }
+    if (me) this.apply(all, ws, core.message(all.map((x) => x.rec), me.rec.id, m, me.rec.room));
   }
 
-  async webSocketClose(ws) { this.gone(ws); }
-  async webSocketError(ws) { this.gone(ws); }
-
-  gone(ws) {
-    const me = this.attach(ws);
-    if (!me) return;
-    // The socket is still in getWebSockets() while this handler runs, so exclude it
-    // explicitly rather than relying on it having been removed already.
-    this.broadcast({ t: "peer-left", id: me.id }, me.id);
-  }
+  async webSocketClose(ws) { this.remove(ws); }
+  async webSocketError(ws) { this.remove(ws); }
 }

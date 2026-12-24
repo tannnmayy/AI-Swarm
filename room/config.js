@@ -43,12 +43,15 @@ import { PREFERENCE } from "../models/delivery.mjs";
 //   iceServersUrl   an endpoint that mints short-lived credentials on demand.
 //                   Cloudflare's TURN works this way and does not allow long-lived
 //                   ones; the signalling Worker exposes /ice for exactly this.
+// `shareOrigin`: the address other devices reach this server at. Only the development
+// server sets it: whoever runs it opens http://localhost, and a link to "localhost" is no
+// use on a phone.
 // If both are given, the fetched list wins and the literal one is the fallback for
 // when that fetch fails — which must not be fatal, because STUN alone still
 // connects the common case.
 const DEFAULTS = {
   signalUrl: null, delivery: PREFERENCE.AUTO, models: null,
-  iceServers: null, iceServersUrl: null, deployment: "dev",
+  iceServers: null, iceServersUrl: null, shareOrigin: null, deployment: "dev",
 };
 
 let cached = null;
