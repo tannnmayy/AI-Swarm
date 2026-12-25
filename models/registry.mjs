@@ -8,7 +8,7 @@
 //
 // Status is a claim about evidence, not a wish:
 //   verified     - self-test + one-device golden + split golden + recovery all
-//                  passed on recorded hardware (see CHECKLIST.md / README.md).
+//                  passed on recorded hardware (see README.md).
 //   experimental - the loader/engine can be tried; no recorded cross-device
 //                  proof yet.
 //   planned      - visible as a roadmap item; the engine it needs is not
@@ -37,8 +37,7 @@ export const STATUS = {
 //             per-layer f16 shards are built by tools/fetch-model.mjs and exist
 //             nowhere upstream).
 //
-// Both are byte-identical for every GGUF here — that is what `provenance` records
-// and what tools/verify-delivery.mjs re-checks against the live upstream.
+// Both are byte-identical for every GGUF here — that is what `provenance` records.
 export const ORIGIN = { MIRROR: "mirror", UPSTREAM: "upstream" };
 
 const GB = 2 ** 30;
@@ -51,8 +50,7 @@ const GB = 2 ** 30;
 const hf = (repo, revision, file) =>
   `https://huggingface.co/${repo}/resolve/${revision}/${file}`;
 
-// The prose `sourceRevision` string every existing consumer already parses
-// (tools/probe-gguf.mjs regexes a byte count and a sha256 out of it), generated
+// The prose `sourceRevision` string, with a byte count and a sha256 in it, generated
 // from the structured record instead of typed out beside it. Same text as before;
 // one source of truth now.
 const describeProvenance = (p) =>
@@ -64,11 +62,11 @@ const describeProvenance = (p) =>
 // Exactly what each GGUF is, recorded from the real fetch rather than assumed.
 //
 // `sha256` is the file's own SHA-256 and is checkable two ways: hash the local
-// mirror (tools/probe-gguf.mjs --hash), or read `X-Linked-ETag` off huggingface.co.
+// mirror, or read `X-Linked-ETag` off huggingface.co.
 // One trap worth writing down, because it cost an hour: that header only exists on
 // the 302 *before* the redirect to the CDN. Follow the redirect and the `ETag` you
 // get back is the Xet content hash (`X-Xet-Hash`), a different number entirely —
-// so a verifier must fetch with redirect: "manual". tools/verify-delivery.mjs does.
+// so a verifier must fetch with redirect: "manual".
 //
 // `revision` is the commit the weights were taken at, and is what the upstream URL
 // pins to. The base repo is a separate repo with its own revision: the *-GGUF repos
@@ -260,12 +258,11 @@ export const MODELS = {
     id: "qwen3-0.6b",
     label: "Qwen3 0.6B", params: "0.6B", shelf: "earlier",
     blurb: "The previous generation at its smallest. Loads in seconds.",
-    // Promoted from EXPERIMENTAL on 2026-09-10 (IMPLEMENTATION_PLAN.md Phase B):
+    // Promoted from EXPERIMENTAL on 2026-09-10:
     // this room's real Q8_0/WebGPU output matched an independent reference
     // implementation exactly, both on prompt tokenization (36/36 tokens) and on
     // 12/12 greedy-decoded output tokens. See the `why` field below for the one
-    // caveat worth carrying forward, and
-    // docs/gpu-reports/2026-09-10-phase-b-reference-check.json for full detail.
+    // caveat worth carrying forward.
     status: STATUS.VERIFIED,
     engineKind: "dense-gguf",
     architecture: "qwen3",
@@ -308,8 +305,7 @@ export const MODELS = {
     // this field has always carried, minus the chance of the two disagreeing.
     sourceRevision: describeProvenance(PROVENANCE["qwen3-0.6b"]),
     // Sized against the real solo cost at this model's default window (1053 MB at
-    // maxSeq 2048), with headroom. tools/probe-gguf.mjs fails if this drops below
-    // the real figure, which is how the 512 -> 2048 change was caught.
+    // maxSeq 2048), with headroom.
     minRoomEnvelopeBytes: Math.round(1.2 * GB),
     capabilityRequirements: { webgpu: true },
     why: "First real Qwen/GGUF/WebGPU milestone: 28 dense layers, the imported " +
@@ -326,12 +322,11 @@ export const MODELS = {
     id: "qwen3-1.7b",
     label: "Qwen3 1.7B", params: "1.7B", shelf: "earlier",
     blurb: "The previous generation. Every layer looks back, so long chats take much more memory.",
-    // Promoted 2026-09-10 (IMPLEMENTATION_PLAN.md Phase F) after the full gate:
+    // Promoted 2026-09-10 after the full gate:
     // byte-verified download, header probe against config.json, adapter self-test,
     // one-device golden, split equivalence, a live two-device WebRTC room with
     // range-only downloads, worker-loss recovery, and an exact token-ID match
     // against an independent transformers reference.
-    // docs/gpu-reports/2026-09-10-phase-f-qwen3-1.7b.json
     status: STATUS.VERIFIED,
     engineKind: "dense-gguf",
     architecture: "qwen3",
@@ -405,8 +400,7 @@ export const MODELS = {
       "allocates (4076 MB) and then loses the device on the first inference pass — and because " +
       "every 'device' in a single-machine test shares that one GPU, no split arrangement avoids " +
       "the ~4.2 GB total. A 2-way split needs ~2308 MB (host) + ~1914 MB (worker), both close to " +
-      "the 2235 MB this GPU has already run successfully. " +
-      "See docs/gpu-reports/2026-09-10-phase-g-qwen3-4b.json.",
+      "the 2235 MB this GPU has already run successfully.",
   },
 
   "qwen3.5-0.8b": hybrid("qwen3.5-0.8b", {

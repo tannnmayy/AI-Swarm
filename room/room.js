@@ -483,11 +483,10 @@ export class Room {
   }
   // NVIDIA chips can read prompts with 8-bit arithmetic no other chip here uses. It is
   // faster and rounds differently, which goes unnoticed until a layer read that way is
-  // rebuilt on another make of chip: then about one word in 300 changes, against one in
-  // 90,000 with the same arithmetic on both (research/drift.mjs). So a room with several
+  // rebuilt on another make of chip and a word comes out different. So a room with several
   // makes uses what all of them have. It costs little: in such a room the other chip is
-  // usually the one everybody waits for. The 8-bit way also makes ten times as much of a
-  // rounded number, so a room whose links are too slow for full numbers avoids it as well.
+  // usually the one everybody waits for. A room whose links are too slow for full numbers
+  // avoids the 8-bit way as well.
   _mixed() {
     const makes = new Set([this.mesh.meta, ...this.peers.filter((p) => p.ready).map((p) => p.meta)].filter((m) => m?.caps?.webgpu).map((m) => String(m.gpu?.vendor || "?").toLowerCase()));
     return makes.size > 1 && makes.has("nvidia");

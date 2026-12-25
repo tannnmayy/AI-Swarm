@@ -34,8 +34,8 @@
 <body>
 <h1>GPU adapter self-test</h1>
 <div class="sub">
-  Loads a real, tiny Q8_0 GGUF file (<code>tests/fixtures/tiny-qwen3-q8.gguf</code>, built by
-  <code>tools/build-test-gguf.mjs</code>) through the actual room-facing path — <code>engine/factory.mjs</code>
+  Loads a real, tiny Q8_0 GGUF file (<code>tests/fixtures/tiny-qwen3-q8.gguf</code>)
+  through the actual room-facing path — <code>engine/factory.mjs</code>
   &rarr; <code>engine/gpu-adapter.mjs</code> &rarr; the imported <code>DenseEngine</code> — over a real HTTP
   range request, the same way a Qwen3 GGUF would load. Checks the result against an independent CPU
   reference built from the same file's own dequantized weights, both whole-model and split across two
@@ -87,7 +87,7 @@ function finish(verdict, msg, R) {
 const FIXTURE_URL = new URL("tests/fixtures/tiny-qwen3-q8.gguf", location.href).href;
 
 // Independent CPU reference: parse + fully dequantize the SAME file's tensors
-// (not the values tools/build-test-gguf.mjs happened to have in memory), then run
+// (not the values it was made from), then run
 // a plain CPU forward pass. This is deliberately built without going anywhere
 // near engine/gpu-adapter.mjs or engine/upstream/dense.js, so it cannot share a
 // bug with the thing it is checking.
@@ -196,7 +196,7 @@ async function run() {
     ref = await cpuReference(fileBuf, cfg, ids);
   } catch (e) {
     row("Fixture", "independent CPU reference", String(e.message || e), "bad");
-    return finish("CANNOT RUN", "Could not build the CPU reference — run `node tools/build-test-gguf.mjs` first.", R);
+    return finish("CANNOT RUN", "Could not build the CPU reference: the test file in tests/fixtures/ is missing or damaged.", R);
   }
 
   // ---------------------------------------------------------- whole model, one engine

@@ -22,15 +22,7 @@ learned from it. The licence text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOT
 | `gguf.js`, `safetensors.js`, `quant.js`, `tokenizer.js`, `sampling.js` | reading model files, text to tokens |
 | `selftest.js` | the engine's own checks, run by `gpu-test.html` |
 
-To bring in a newer version:
-
-```bash
-node tools/vendor-engine.mjs <path to a checkout of pooled>
-npm test
-```
-
-then open `gpu-test.html` and `gpu-adapter-test.html` on a real graphics chip and update the commit here and in the
-notices. Files in that folder are never edited by hand; anything of ours goes in `engine/` around it.
+Files in that folder are never edited by hand; anything of ours goes in `engine/` around it.
 
 ## The interface, adapted
 

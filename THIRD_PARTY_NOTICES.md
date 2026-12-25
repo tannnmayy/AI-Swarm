@@ -57,7 +57,6 @@ Installed from npm, not included in this repository.
 | Package | Licence | Used for |
 |---|---|---|
 | `ws` | MIT | introductions between devices |
-| `pptxgenjs` | MIT | building the slide deck |
 | `webgpu` (Dawn) | MIT, with Dawn under BSD-3-Clause | the graphics chip without a browser, in `native/` |
 | `node-datachannel` | MPL 2.0 | connections without a browser, in `native/` |
 

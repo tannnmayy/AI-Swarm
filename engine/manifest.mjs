@@ -1,7 +1,6 @@
 // A model's manifest: what a device needs to know about a weight file before it
-// asks for any weights. Built by tools/make-manifest.mjs, a few tens of kilobytes,
-// shipped with the pages. See that file for why this exists rather than reading
-// the GGUF header over the network on every device.
+// asks for any weights. A few tens of kilobytes, shipped with the pages, so that no
+// device has to read tens of megabytes of GGUF header over the network first.
 
 const cache = new Map();
 

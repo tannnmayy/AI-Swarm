@@ -34,7 +34,7 @@ import { keyProof, deviceId, fingerprintOf, linkProof } from "./protocol.js";
 // its peer will actually see. Those cases need TURN, which relays. TURN is a
 // server that carries traffic, so it is never free by default and cannot be
 // hardcoded here; a deployment supplies its own in swarm-config.json and
-// room.js passes it in. See docs/DEPLOY.md.
+// room.js passes it in.
 const DEFAULT_ICE = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },

@@ -5,8 +5,7 @@
 // Offline by design. Every fetch here is a stub, because the interesting cases are
 // the failures — a mirror that is not deployed, a static host that answers 200 with
 // an HTML page for a URL that should be a GGUF — and those are precisely the ones
-// you cannot arrange against a real network on demand. The live upstream check is
-// tools/verify-delivery.mjs, run separately.
+// you cannot arrange against a real network on demand.
 //
 // The registry invariants at the bottom are the other half: the resolution logic
 // can be perfect and still send devices to two different files if a URL and the

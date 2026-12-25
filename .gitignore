@@ -13,5 +13,14 @@ dist/
 
 tests/.qr/
 mine.json
-CLAUDE.md 
+
+# Only what the project needs is published. Notes, plans, measurements and settings of
+# other tools stay on the computer they were made on.
+/*.md
+!/README.md
+!/THIRD_PARTY_NOTICES.md
+!/UPSTREAM.md
+/docs/
+/research/
+/.claude/
 

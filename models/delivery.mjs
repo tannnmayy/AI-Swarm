@@ -4,15 +4,14 @@
 // a local mirror under /models/, and the pinned artifact on huggingface.co. This
 // module picks one and hands back a descriptor with the flat `modelUrl` /
 // `configUrl` / `tokenizerUrl` / `dir` fields the rest of the codebase already
-// reads, so nothing downstream — engine/gpu-adapter.mjs, engine/factory.mjs,
-// tools/probe-gguf.mjs — has to learn about origins at all.
+// reads, so nothing downstream — engine/gpu-adapter.mjs, engine/factory.mjs — has to
+// learn about origins at all.
 //
 // Why this is a per-device decision and not a build-time constant: the same build
 // is meant to run in two places at once. A laptop on the venue LAN should pull
 // 1.8 GB off the host it is already talking to; a stranger on a static deployment
 // has no such host and pulls from HF's CDN. Both are the same bytes — the registry
-// records a sha256 for each file and tools/verify-delivery.mjs re-checks the live
-// upstream against it — so which origin a device used changes its download time,
+// records a sha256 for each file — so which origin a device used changes its download time,
 // never its output. Two devices in one room may legitimately disagree.
 //
 // The probe is four bytes. `Range: bytes=0-3` on the GGUF, and the answer has to be

@@ -95,9 +95,7 @@ console.log("\nmodel registry");
   // Guards a bug fixed on 2026-09-10: qwen3-0.6b declared wireDtype "f16" when
   // room.js actually sends f32 for hidden=1024. Nothing reads the field, so the
   // error was invisible -- and it inverted the stated reason 0.6B's split output
-  // is bit-identical to its solo output. tools/probe-gguf.mjs checks the declared
-  // value against chooseEncoding() for real model files; this pins the one whose
-  // value was wrong. See docs/gpu-reports/2026-09-10-phase-f-qwen3-1.7b.json.
+  // is bit-identical to its solo output. This pins the value that was wrong.
   ok("qwen3-0.6b declares the f32 wire it actually uses (hidden 1024 fits one slice)",
      MODELS["qwen3-0.6b"].wireDtype === "f32");
   ok("qwen3-1.7b declares the lossy f16 wire it actually uses (hidden 2048)",

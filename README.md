@@ -7,7 +7,6 @@
   <a href="#models">Models</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#measured">Measured</a> ·
-  <a href="docs/DEPLOY.md">Deploy it</a> ·
   <a href="#built-on">Built on</a>
 </p>
 
@@ -120,8 +119,6 @@ the middle. People in the same room can see the conversation: that is what a roo
 
 One laptop, 24 December 2026: Ryzen 9 5900HX, RTX 3060 Laptop (6 GB) and the Radeon chip inside the processor. Devices in
 a room are separate Chrome windows on their own chip, driven through the real page.
-Data: [`research/data/2026-12-24-rooms.jsonl`](research/data/2026-12-24-rooms.jsonl), conditions in
-[`docs/gpu-reports/2026-12-24-v2-rooms.md`](docs/gpu-reports/2026-12-24-v2-rooms.md).
 
 <!-- measured -->
 | Room | Model | Window | Writes, tokens/s | A follow-up starts after |
@@ -153,7 +150,6 @@ ui/            the pages, without a build step or a framework
 native/        a device without a browser, and a launcher that picks the fast chip
 tools/         the server for your own network, the static build, small utilities
 deploy/        the introduction service as a Cloudflare Worker
-research/      measuring scripts and raw results
 tests/         everything that can be checked without a graphics chip
 ```
 
@@ -167,6 +163,9 @@ npm run gpu                  # a browser on the fast graphics chip
 npm run join -- "<link>"     # this computer as a device, without a browser
 npm run build                # the static site, in dist/
 ```
+
+To put it online, deploy the introduction service in `deploy/cloudflare-signal` with `npx wrangler deploy`, build the pages
+with `npm run build -- --signal wss://<your worker>/signal`, and publish `dist/` on any static host.
 
 `gpu-test.html` and `gpu-adapter-test.html` check the engine on the device that opens them, `mesh-test.html` a link between
 two devices, and `probe.html` shows what a device can do.

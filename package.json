@@ -11,20 +11,12 @@
     "join": "node native/join.mjs",
     "test": "node tools/test.mjs",
     "model": "node tools/fetch-model.mjs smollm2-135m",
-    "probe": "node tools/probe-gguf.mjs",
     "signal": "node tools/signal-server.mjs",
     "build": "node tools/build-static.mjs",
     "build:lan": "node tools/build-static.mjs --with-models",
-    "verify:delivery": "node tools/verify-delivery.mjs",
-    "cert": "node tools/cert.mjs",
-    "calibrate": "node tools/calibrate.mjs",
-    "scenario": "node tools/scenario.mjs",
-    "reference": "node tools/reference.mjs",
-    "manifest": "node tools/make-manifest.mjs",
-    "deck": "node deck/build.mjs AI-Swarm-Hack-Summit-7.0.pptx"
+    "cert": "node tools/cert.mjs"
   },
   "dependencies": {
-    "pptxgenjs": "^4.0.1",
     "ws": "^8.18.0"
   }
 }
